@@ -154,7 +154,7 @@ public:
     bool restoreCheckpointRminus1(Checkpoint *ckp, CandidateModel *model) {
         size_t posR;
         const char *rates[] = {"+R", "*R", "+H", "*H"};
-        for (size_t i = 0; i < sizeof(rates)/sizeof(char*); i++) {
+        for (int i = 0; i < sizeof(rates)/sizeof(char*); i++) {
             if ((posR = model->rate_name.find(rates[i])) != string::npos) {
                 int cat = convert_int(model->rate_name.substr(posR+2).c_str());
                 subst_name = model->subst_name;
@@ -276,15 +276,15 @@ public:
     int getLowerKModel(int model) {
         size_t posR;
         const char *rates[] = {"+R", "*R", "+H", "*H"};
-        for (size_t i = 0; i < sizeof(rates)/sizeof(char*); i++) {
-            if ((posR = at(static_cast<size_t>(model)).rate_name.find(rates[i])) == string::npos)
+        for (int i = 0; i < sizeof(rates)/sizeof(char*); i++) {
+            if ((posR = at(model).rate_name.find(rates[i])) == string::npos)
                 continue;
-            int cat = convert_int(at(static_cast<size_t>(model)).rate_name.substr(posR+2).c_str());
+            int cat = convert_int(at(model).rate_name.substr(posR+2).c_str());
             for (int prev_model = model-1; prev_model >= 0; prev_model--, cat--) {
-                string name = at(static_cast<size_t>(model)).rate_name.substr(0, posR+2) + convertIntToString(cat-1);
-                if (at(static_cast<size_t>(prev_model)).rate_name != name)
+                string name = at(model).rate_name.substr(0, posR+2) + convertIntToString(cat-1);
+                if (at(prev_model).rate_name != name)
                     break;
-                if (!at(static_cast<size_t>(prev_model)).hasFlag(MF_DONE))
+                if (!at(prev_model).hasFlag(MF_DONE))
                     continue;
                 return prev_model;
             }
@@ -292,16 +292,16 @@ public:
         return -1;
     }
 
-    int getHigherKModel(size_t model) {
+    int getHigherKModel(int model) {
         size_t posR;
         const char *rates[] = {"+R", "*R", "+H", "*H"};
-        for (size_t i = 0; i < sizeof(rates)/sizeof(char*); i++) {
+        for (int i = 0; i < sizeof(rates)/sizeof(char*); i++) {
             if ((posR = at(model).rate_name.find(rates[i])) == string::npos)
                 continue;
             size_t this_posR = at(model).rate_name.find(rates[i]);
             ASSERT(this_posR != string::npos);
             int cat = convert_int(at(model).rate_name.substr(this_posR+2).c_str());
-            for (size_t next_model = model+1; next_model < size(); next_model++, cat++) {
+            for (int next_model = model+1; next_model < size(); next_model++, cat++) {
 //                if (at(next_model).name.substr(0, posR) != orig_name.substr(0, posR))
 //                    break;
                 string rate_name = at(model).rate_name.substr(posR, 2) + convertIntToString(cat+1);
@@ -404,6 +404,9 @@ struct ModelPair {
     string set_name;
     /* best model name */
     string model_name;
+    /* distance between two partition pairs */
+    //double distance;
+    //double score_bic;
 };
 
 class ModelPairSet : public multimap<double, ModelPair> {
@@ -422,7 +425,7 @@ public:
     void getCompatiblePairs(int num, ModelPairSet &res) {
         set<int> part_ids;
 
-        for (auto it = begin(); it != end() && res.size() < static_cast<size_t>(num); it++) {
+        for (auto it = begin(); it != end() && res.size() < num; it++) {
 
             // check for compatibility
             vector<int> overlap;
@@ -477,10 +480,42 @@ private:
     bool test_merge;
     SuperAlignment *super_aln;
 
+    // variables for merging by mAIC
+    double lh_marginal;
+    double inf_score_maic;
+    ModelPairSet sorted_pairs;
+    SuperAlignment *cur_super_aln;
+
+    // marginal site-lh column cache, reused across merging
+    map<string, vector<double> > maic_subcol_cache;
+    set<string> maic_current_blocks; // names of the current scheme's blocks (the only cacheable ones)
+    //vector<set<int> > cur_gene_sets;
 
     // retreive the answers from checkpoint
     // and remove those jobs from the array jobIDs
     void retreiveAnsFrChkpt(vector<pair<int,double> >& jobs, int job_type);
+
+    /**
+     * compute marginal LnL and AIC for merge scheme
+     * gene_sets : vector all merged subsets, each containing the ID of original partitions
+     * model_names : model names of corresponding merged subsets
+     * df : degree of freedom for partition model
+     * merge : whether merge partitions with input gene sets
+     * @return : mAIC score
+     */
+    double getmAICforMergeScheme(vector<set<int> > gene_sets, StrVector model_names, int df, bool merge, bool warmup_cache = false);
+
+    /**
+     * evict from the cross-round mAIC column cache every entry whose data- or class-block
+     * overlaps the just-merged partition set (their blocks no longer recur)
+     */
+    void evictMergedFromCache(set<int> &merged_set);
+
+    /**
+     * get compatible partition pairs that improve mAIC
+     * @return : a set of compatible better pairs
+     */
+    ModelPairSet getBetterPairsmAIC();
 
     /**
      * compute and process the best model for partitions (without MPI)
@@ -493,6 +528,12 @@ private:
      * nthreads : the number of threads available for these jobs
      */
     void getBestModelforMergesNoMPI(int nthreads, vector<pair<int,double> >& jobs);
+
+    /** process a single merge job */
+    void processMergeJob(int j, vector<pair<int,double> >& jobs, int m_p);
+
+    /** process a single partition model-selection job */
+    void processPartitionJob(int j, vector<pair<int,double> >& jobs, int m_p);
 
     /**
      * compute the best model
@@ -565,7 +606,8 @@ public:
     int64_t total_num_model;
     int64_t num_model;
     vector<SubsetPair> closest_pairs;
-    vector<set<int> > gene_sets;
+    vector<set<int> > gene_sets; // vector all merged subsets, each containing the ID of original partitions
+    StrVector model_names;
     PhyloSuperTree* in_tree;
     size_t  ssize;
     Params *params;
@@ -785,7 +827,7 @@ void runModelFinder(Params &params, IQTree &iqtree, ModelCheckpoint &model_info,
  @param iqtree phylogenetic tree
  @param model_info (IN/OUT) information for all models considered
  */
-void runMixtureFinder(Params &params, IQTree* iqtree, ModelCheckpoint &model_info);
+void runMixtureFinder(Params &params, IQTree* &iqtree, ModelCheckpoint &model_info);
 
 /**
  perform ModelFinderNN to find the best-fit model (uses neural network for model inference)

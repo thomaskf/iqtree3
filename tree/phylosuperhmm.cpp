@@ -286,24 +286,24 @@ void PhyloSuperHmm::setParams(Params* params) {
  * save branch lengths into a vector
  */
 void PhyloSuperHmm::saveBranchLengths(DoubleVector &lenvec, int startid, PhyloNode *node, PhyloNode *dad) {
-    ASSERT(getMixlen() == 1); // supertree and treemixlen not allowed together
-    int totalBranchNum = branchNum * getMixlen();
+    ASSERT(getNMixlen() == 1); // supertree and treemixlen not allowed together
+    int totalBranchNum = branchNum * getNMixlen();
     int ntree = superTreeSet.size();
     int npart = size();
     size_t i, j;
     for (i = 0; i < ntree; i++) {
         for (j = 0; j < npart; j++) {
-            totalBranchNum += superTreeSet[i]->at(j)->branchNum * superTreeSet[i]->at(j)->getMixlen();
+            totalBranchNum += superTreeSet[i]->at(j)->branchNum * superTreeSet[i]->at(j)->getNMixlen();
         }
     }
     lenvec.resize(startid + totalBranchNum);
 
     PhyloTree::saveBranchLengths(lenvec, startid);
-    startid += branchNum * getMixlen();
+    startid += branchNum * getNMixlen();
     for (i = 0; i < ntree; i++) {
         for (j = 0; j < npart; j++) {
             superTreeSet[i]->at(j)->saveBranchLengths(lenvec, startid);
-            startid += superTreeSet[i]->at(j)->branchNum * superTreeSet[i]->at(j)->getMixlen();
+            startid += superTreeSet[i]->at(j)->branchNum * superTreeSet[i]->at(j)->getNMixlen();
         }
     }
 }
@@ -316,11 +316,11 @@ void PhyloSuperHmm::restoreBranchLengths(DoubleVector &lenvec, int startid, Phyl
     int npart = size();
     size_t i, j;
     PhyloTree::restoreBranchLengths(lenvec, startid);
-    startid += branchNum * getMixlen();
+    startid += branchNum * getNMixlen();
     for (i = 0; i < ntree; i++) {
         for (j = 0; j < npart; j++) {
             superTreeSet[i]->at(j)->restoreBranchLengths(lenvec, startid);
-            startid += superTreeSet[i]->at(j)->branchNum * superTreeSet[i]->at(j)->getMixlen();
+            startid += superTreeSet[i]->at(j)->branchNum * superTreeSet[i]->at(j)->getNMixlen();
         }
     }
 }

@@ -31,7 +31,6 @@ cmake-build-debug/
 example/
 sprng/
 terraphast/
-test_scripts/
 vectorclass/
 zlib-1.2.7/
 /.direnv/
@@ -40,3 +39,4 @@ softwipe_build
 scripts
 bench_aa_c2
 sim_partitions
+mutsel_rust/target/
