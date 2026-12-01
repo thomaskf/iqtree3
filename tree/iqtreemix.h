@@ -566,6 +566,7 @@ protected:
      variables for the shared RHAS model
      */
     double *rhas_var;
+    double rhas_mean_rate;
 };
 
 #endif /* iqtreemix_h */

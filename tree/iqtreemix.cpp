@@ -2563,6 +2563,11 @@ string IQTreeMix::optimizeModelParameters(bool printInfo, double logl_epsilon) {
                 }
                 site_rates[0]->setTree(this);
                 site_rates[0]->optimizeParameters(gradient_epsilon);
+                double mean_rate = site_rates[0]->rescaleRates();
+                for (int t = 0; t < ntree; t++) {
+                    at(t)->scaleLength(mean_rate);
+                    at(t)->clearAllPartialLH();
+                }
                 if (verbose_mode >= VB_MED) {
                     score = computeLikelihood();
                     cout << "after optimizing linked site rate model, likelihood = " << score << endl;
@@ -3049,6 +3054,9 @@ void IQTreeMix::storeTree0RHAS() {
     }
     // Store the RHAS variables for tree 0 to the array rhas_var
     at(0)->getRate()->setVariables(rhas_var);
+    rhas_mean_rate = 0.0;
+    for (int c = 0; c < at(0)->getRate()->getNDiscreteRate(); c++)
+        rhas_mean_rate += at(0)->getRate()->getProp(c) * at(0)->getRate()->getRate(c);
 
     if (at(0)->getRate()->isFreeRate()) {
         // for Free Rate model
@@ -3077,6 +3085,10 @@ void IQTreeMix::copyRHASfrTree0(int t) {
 
     // copy the RHAS variables of tree 0 to this
     at(t)->getRate()->getVariables(rhas_var);
+    // restore the scale of tree 0, as getVariables() normalises the mean rate to 1
+    if (at(t)->getRate()->isFreeRate())
+        for (int c = 0; c < at(t)->getRate()->getNDiscreteRate(); c++)
+            at(t)->getRate()->setRate(c, at(t)->getRate()->getRate(c) * rhas_mean_rate);
 
     if (at(t)->getRate()->isFreeRate()) {
         // for Free Rate model

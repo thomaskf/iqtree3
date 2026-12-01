@@ -294,6 +294,11 @@ double IQTreeMixHmm::optimizeAllRHASModels(double gradient_epsilon, double score
             // use BFGS method
             resetPtnOrigFreq();
             site_rates[0]->optimizeParameters(gradient_epsilon);
+            double mean_rate = site_rates[0]->rescaleRates();
+            for (int t = 0; t < ntree; t++) {
+                at(t)->scaleLength(mean_rate);
+                at(t)->clearAllPartialLH();
+            }
         } else {
             // for unlinked RHAS model
             // use EM method
