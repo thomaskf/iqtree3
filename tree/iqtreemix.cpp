@@ -3061,6 +3061,8 @@ void IQTreeMix::storeTree0RHAS() {
 // Replace the RHAS variables of tree t by those of tree 0
 // The array rhas_var should have stored the updated RHAS variables of tree 0
 void IQTreeMix::copyRHASfrTree0(int t) {
+    if (t == 0)
+        return;
     RateFree* rfmodel = nullptr;
     int rf_orig_optim_params;
     
