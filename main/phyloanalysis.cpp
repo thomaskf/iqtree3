@@ -4046,7 +4046,7 @@ void runTreeReconstruction(Params &params, IQTree* &iqtree) {
     // Pre-compute the marginal log-likelihood (mAIC) here, before the total runtime is
     // reported, so its cost is included in the reported time. reportTree then just loads
     // and prints the cached value like AIC/BIC.
-    if (iqtree->isSuperTree() && params.partition_type != TOPO_UNLINKED)
+    if (iqtree->isSuperTree() && params.partition_type != TOPO_UNLINKED && !iqtree->isTreeMix())
         iqtree->getModelFactory()->getMarginalLh(params.remove_empty_seq);
 
     printFinalSearchInfo(params, *iqtree, search_cpu_time, search_real_time);
