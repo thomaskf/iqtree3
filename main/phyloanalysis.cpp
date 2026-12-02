@@ -928,6 +928,18 @@ void reportTree(ofstream &out, Params &params, PhyloTree &tree, double tree_lh, 
         lh_variance = 0.0;
         df = hmmtree->getNParameters(0);
     }
+    double path_lh = hmm_mode ? hmmtree->pathLogLike : 0.0;
+    if (params.optimize_params_use_hmm && phyloSuperHmm) {
+        // sum the HMM log-likelihoods over partitions
+        hmm_mode = true;
+        tree_lh = path_lh = lh_variance = 0.0;
+        for (i = 0; i < phyloSuperHmm->size(); i++) {
+            IQTreeMixHmm* t = (IQTreeMixHmm*) phyloSuperHmm->at(i);
+            tree_lh += t->backLogLike;
+            path_lh += t->pathLogLike;
+            df += t->modelHmm->getNParameters();
+        }
+    }
 
     double AIC_score, AICc_score, BIC_score;
     computeInformationScores(tree_lh, df, ssize, AIC_score, AICc_score, BIC_score);
@@ -947,7 +959,7 @@ void reportTree(ofstream &out, Params &params, PhyloTree &tree, double tree_lh, 
 
     if (hmm_mode) {
         out << "Log-likelihood of the maximum-probability path: "
-            << hmmtree->pathLogLike << endl;
+            << path_lh << endl;
     }
 
     // mAIC report
