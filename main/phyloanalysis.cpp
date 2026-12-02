@@ -941,8 +941,7 @@ void reportTree(ofstream &out, Params &params, PhyloTree &tree, double tree_lh, 
         }
         if (phyloSuperHmm->isBrlenLinked) {
             // the shared branch lengths and the partition rates
-            for (i = 0; i < phyloSuperHmm->getNumTrees(); i++)
-                df += phyloSuperHmm->superTreeSet[i]->branchNum;
+            df += phyloSuperHmm->getNSharedBranches();
             if (params.partition_type == BRLEN_SCALE)
                 df += phyloSuperHmm->size() - 1;
         }

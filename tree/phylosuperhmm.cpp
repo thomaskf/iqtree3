@@ -15,6 +15,28 @@ public:
 
     // the partition trees keep their own buffers
     virtual void initializeAllPartialLh() override;
+
+    // set the length of a branch and return the log-likelihood
+    double computeBranchLh(PhyloNode *node1, PhyloNode *node2, double len) {
+        current_it = (PhyloNeighbor*) node1->findNeighbor(node2);
+        current_it_back = (PhyloNeighbor*) node2->findNeighbor(node1);
+        return -computeFunction(len);
+    }
+
+    // clear the partial likelihoods of the partition trees affected by a branch
+    void clearBranch(PhyloNode *node1, PhyloNode *node2) {
+        SuperNeighbor *nei1 = (SuperNeighbor*) node1->findNeighbor(node2);
+        SuperNeighbor *nei2 = (SuperNeighbor*) node2->findNeighbor(node1);
+        for (int part = 0; part < size(); part++) {
+            PhyloNeighbor *nei1_part = nei1->link_neighbors[part];
+            PhyloNeighbor *nei2_part = nei2->link_neighbors[part];
+            if (nei1_part && nei2_part) {
+                ((PhyloNode*)nei1_part->node)->clearReversePartialLh((PhyloNode*)nei2_part->node);
+                ((PhyloNode*)nei2_part->node)->clearReversePartialLh((PhyloNode*)nei1_part->node);
+            }
+            part_info[part].cur_score = 0.0;
+        }
+    }
 };
 
 // get the trees inside the infile
@@ -159,8 +181,6 @@ void PhyloSuperHmm::initializeModel(Params &params, string model_name, ModelsBlo
     for (i = 0; i < npart; i++) {
         IQTreeMixHmm* treeMixHmm = (IQTreeMixHmm*) at(i);
         treeMixHmm->initializeModel(params, model_name, models_block);
-        if (isBrlenLinked && treeMixHmm->isEdgeLenRestrict)
-            outError("+TR is not supported for HMM-MAST with -q or -p");
         if (isBrlenLinked && treeMixHmm->aln->seq_type == SEQ_CODON)
             outError("Codon data is not supported for HMM-MAST with -q or -p");
     }
@@ -172,6 +192,8 @@ void PhyloSuperHmm::initializeModel(Params &params, string model_name, ModelsBlo
         if (isBrlenLinked)
             ((PhyloSuperTreePlen*)superTreeSet[i])->mapBranchLen();
     }
+    if (isBrlenLinked && ((IQTreeMixHmm*) at(0))->isEdgeLenRestrict)
+        initBranchGroups();
 }
 
 /**
@@ -600,9 +622,20 @@ void PhyloSuperHmm::normalizePartRates() {
         part_info[i].part_rate /= sum;
     for (int t = 0; t < superTreeSet.size(); t++) {
         superTreeSet[t]->scaleLength(sum);
+        // keep the shared lengths within the bound
+        NodeVector nodes1, nodes2;
+        superTreeSet[t]->getBranches(nodes1, nodes2);
+        for (int i = 0; i < nodes1.size(); i++)
+            if (nodes1[i]->findNeighbor(nodes2[i])->length > params->max_branch_length) {
+                nodes1[i]->findNeighbor(nodes2[i])->length = params->max_branch_length;
+                nodes2[i]->findNeighbor(nodes1[i])->length = params->max_branch_length;
+            }
         for (int i = 0; i < npart; i++)
             superTreeSet[t]->part_info[i].part_rate = part_info[i].part_rate;
+        ((PhyloSuperTreePlen*)superTreeSet[t])->mapBranchLen();
     }
+    for (int i = 0; i < npart; i++)
+        at(i)->clearAllPartialLH();
 }
 
 void PhyloSuperHmm::optimizeSharedBranches() {
@@ -618,17 +651,21 @@ void PhyloSuperHmm::optimizeSharedBranches() {
         tree->objFun = 0;
         tree->computeFreqArray();
     }
-    for (t = 0; t < ntree; t++) {
-        vector<PhyloTree*> rate_trees(npart);
+    vector<vector<PhyloTree*> > rate_trees(ntree, vector<PhyloTree*>(npart));
+    for (t = 0; t < ntree; t++)
         for (i = 0; i < npart; i++) {
             PhyloTree* ptree = ((IQTreeMixHmm*) at(i))->at(t);
-            rate_trees[i] = ptree->getRate()->getTree();
+            rate_trees[t][i] = ptree->getRate()->getTree();
             ptree->getRate()->setTree(ptree);
         }
-        superTreeSet[t]->optimizeAllBranches();
+    if (branch_groups.empty())
+        for (t = 0; t < ntree; t++)
+            superTreeSet[t]->optimizeAllBranches();
+    else
+        optimizeBranchGroups(params->modelEps);
+    for (t = ntree - 1; t >= 0; t--)
         for (i = 0; i < npart; i++)
-            ((IQTreeMixHmm*) at(i))->at(t)->getRate()->setTree(rate_trees[i]);
-    }
+            ((IQTreeMixHmm*) at(i))->at(t)->getRate()->setTree(rate_trees[t][i]);
     for (i = 0; i < npart; i++)
         at(i)->clearAllPartialLH();
 }
@@ -685,4 +722,91 @@ double PhyloSuperHmm::optimizeLinkedBrlen(bool write_info, double logl_epsilon) 
     if (!fixed_rates)
         normalizePartRates();
     return mast_score;
+}
+
+// the shared length of a branch group across the trees (+TR)
+class HmmBranchGroup : public Optimization {
+public:
+    vector<PhyloSuperTreePlenHmm*> trees;
+    vector<PhyloNode*> node1, node2;
+    virtual double computeFunction(double value) override {
+        double lh = 0.0;
+        for (size_t j = 0; j < trees.size(); j++)
+            lh += trees[j]->computeBranchLh(node1[j], node2[j], value);
+        return -lh;
+    }
+};
+
+void PhyloSuperHmm::initBranchGroups() {
+    map<string,int> split_id;
+    branch_groups.clear();
+    for (int t = 0; t < superTreeSet.size(); t++) {
+        NodeVector nodes1, nodes2;
+        superTreeSet[t]->getBranches(nodes1, nodes2);
+        superTreeSet[t]->buildNodeSplit();
+        for (int i = 0; i < nodes1.size(); i++) {
+            Split sp(*superTreeSet[t]->getSplit(nodes2[i], nodes1[i]));
+            if (sp.containTaxon(0))
+                sp.invert();
+            string key;
+            for (int x = 0; x < sp.getNTaxa(); x++)
+                key += sp.containTaxon(x) ? '1' : '0';
+            if (split_id.find(key) == split_id.end()) {
+                split_id[key] = branch_groups.size();
+                branch_groups.push_back(vector<SharedBranch>());
+            }
+            SharedBranch b = {t, (PhyloNode*) nodes1[i], (PhyloNode*) nodes2[i]};
+            branch_groups[split_id[key]].push_back(b);
+        }
+    }
+    // set each group to its average length
+    for (int g = 0; g < branch_groups.size(); g++) {
+        double len = 0.0;
+        for (int j = 0; j < branch_groups[g].size(); j++)
+            len += branch_groups[g][j].node1->findNeighbor(branch_groups[g][j].node2)->length;
+        len /= branch_groups[g].size();
+        for (int j = 0; j < branch_groups[g].size(); j++) {
+            branch_groups[g][j].node1->findNeighbor(branch_groups[g][j].node2)->length = len;
+            branch_groups[g][j].node2->findNeighbor(branch_groups[g][j].node1)->length = len;
+        }
+    }
+    for (int t = 0; t < superTreeSet.size(); t++)
+        ((PhyloSuperTreePlen*)superTreeSet[t])->mapBranchLen();
+    cout << "Number of shared branch groups (+TR): " << branch_groups.size() << endl;
+}
+
+void PhyloSuperHmm::optimizeBranchGroups(double logl_epsilon) {
+    double score, prev_score = -DBL_MAX;
+    for (int step = 0; step < 3; step++) {
+        for (int g = 0; g < branch_groups.size(); g++) {
+            HmmBranchGroup opt;
+            for (int j = 0; j < branch_groups[g].size(); j++) {
+                opt.trees.push_back((PhyloSuperTreePlenHmm*) superTreeSet[branch_groups[g][j].tree]);
+                opt.node1.push_back(branch_groups[g][j].node1);
+                opt.node2.push_back(branch_groups[g][j].node2);
+                opt.trees[j]->clearBranch(opt.node1[j], opt.node2[j]);
+            }
+            double len = opt.node1[0]->findNeighbor(opt.node2[0])->length;
+            double negative_lh, ferror;
+            len = opt.minimizeOneDimen(params->min_branch_length, len, params->max_branch_length, params->min_branch_length, &negative_lh, &ferror);
+            opt.computeFunction(len);
+            for (int j = 0; j < opt.trees.size(); j++)
+                opt.trees[j]->clearBranch(opt.node1[j], opt.node2[j]);
+        }
+        score = 0.0;
+        for (int t = 0; t < superTreeSet.size(); t++)
+            score += superTreeSet[t]->computeLikelihood();
+        if (score < prev_score + logl_epsilon)
+            break;
+        prev_score = score;
+    }
+}
+
+int PhyloSuperHmm::getNSharedBranches() {
+    if (!branch_groups.empty())
+        return branch_groups.size();
+    int n = 0;
+    for (int t = 0; t < superTreeSet.size(); t++)
+        n += superTreeSet[t]->branchNum;
+    return n;
 }

@@ -127,6 +127,19 @@ public:
     // whether the branch lengths are shared across partitions (-q or -p)
     bool isBrlenLinked;
 
+    // +TR with -q or -p: the shared branches with the same split across the trees
+    struct SharedBranch { int tree; PhyloNode *node1, *node2; };
+    vector<vector<SharedBranch> > branch_groups;
+
+    // build the branch groups and set each group to its average length (+TR)
+    void initBranchGroups();
+
+    // optimize the length of each branch group (+TR)
+    void optimizeBranchGroups(double logl_epsilon);
+
+    // number of shared branch length parameters
+    int getNSharedBranches();
+
     // a set of phylosupertrees
     vector<PhyloSuperTree*> superTreeSet;
 };
