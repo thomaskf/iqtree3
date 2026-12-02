@@ -2111,7 +2111,7 @@ void IQTreeMix::optimizeTreesSeparately(bool printInfo, double logl_epsilon, dou
     3. For each selected site, we check which parsimony score of the tree is minimum, and assign the site to the tree.
     4. The tree weights are estimated according to the proportion of the sites assigned to each tree.
  */
-void IQTreeMix::initializeTreeWeights() {
+void IQTreeMix::initializeTreeWeights(bool printInfo) {
     size_t i, j, noptn;
     int* parsimony_scores;
     UINT min_par_score;
@@ -2173,6 +2173,16 @@ void IQTreeMix::initializeTreeWeights() {
         }
     }
 
+    // keep a minimum weight for each tree (e.g. few informative sites)
+    weight_sum = 0.0;
+    for (i=0; i<ntree; i++) {
+        if (weights[i] < 0.01)
+            weights[i] = 0.01;
+        weight_sum += weights[i];
+    }
+    for (i=0; i<ntree; i++)
+        weights[i] = weights[i] / weight_sum;
+
     // If there are multiple tree weights belonging to the same group
     // set all the tree weights of the same group to their average
     // when weightGrpExist
@@ -2184,6 +2194,8 @@ void IQTreeMix::initializeTreeWeights() {
     }
 
     // show the initial tree weights
+    if (!printInfo)
+        return;
     cout << "According to the parsimony scores along the sites, the tree weights are initialized to:" << endl;
 
     for (i=0; i<ntree; i++) {
@@ -2401,7 +2413,7 @@ string IQTreeMix::optimizeModelParameters(bool printInfo, double logl_epsilon) {
     
     if (!isTreeWeightFixed) {
         // initialize the tree weights according to parsimony scores along the sites
-        initializeTreeWeights();
+        initializeTreeWeights(printInfo);
     }
     
     // initialize the parameters

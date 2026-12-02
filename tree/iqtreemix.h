@@ -203,7 +203,7 @@ public:
      3. For each selected site, we check which parsimony score of the tree is minimum, and assign the site to the tree.
      4. The tree weights are estimated according to the proportion of the sites assigned to each tree.
      */
-    void initializeTreeWeights();
+    void initializeTreeWeights(bool printInfo = true);
     // void initializeTreeWeights2();
 
     virtual string optimizeModelParameters(bool printInfo, double logl_epsilon) override;
