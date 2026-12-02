@@ -168,11 +168,13 @@ void PhyloSuperHmm::initSettings(Params &params) {
 }
 
 void PhyloSuperHmm::initializeModel(Params &params, string model_name, ModelsBlock *models_block) {
-    if (params.treemix_optimize_methods != "hmm") {
-        outError("Tree mixture model on partitioned alignment only support HMM model. Use -hmmster option");
+    if (params.treemix_optimize_methods != "hmm" && params.treemix_optimize_methods != "mast") {
+        outError("Tree mixture model on partitioned alignment only supports HMM-MAST (-hmmster) and MAST");
     }
+    if (params.treemix_optimize_methods == "mast" && (params.link_alpha || params.link_model))
+        outError("--link-alpha and --link-model are not supported for MAST on partitioned alignment");
     if (isBrlenLinked && (params.fixed_branch_length == BRLEN_FIX || params.link_alpha || params.link_model))
-        outError("-blfix, --link-alpha and --link-model are not supported for HMM-MAST with -q or -p");
+        outError("-blfix, --link-alpha and --link-model are not supported for tree mixture with -q or -p");
     int npart = size();
     size_t i;
     IQTree::initializeModel(params, model_name, models_block);
@@ -182,7 +184,7 @@ void PhyloSuperHmm::initializeModel(Params &params, string model_name, ModelsBlo
         IQTreeMixHmm* treeMixHmm = (IQTreeMixHmm*) at(i);
         treeMixHmm->initializeModel(params, model_name, models_block);
         if (isBrlenLinked && treeMixHmm->aln->seq_type == SEQ_CODON)
-            outError("Codon data is not supported for HMM-MAST with -q or -p");
+            outError("Codon data is not supported for tree mixture with -q or -p");
     }
     // re-link the trees
     for (i = 0; i < superTreeSet.size(); i++) {
@@ -201,7 +203,7 @@ void PhyloSuperHmm::initializeModel(Params &params, string model_name, ModelsBlo
  */
 void PhyloSuperHmm::computeInitialTree(LikelihoodKernel kernel, istream* in) {
     if(!params->user_file) {
-        outError("HMM model on partitioned alignment must have input trees");
+        outError("Tree mixture model on partitioned alignment must have input trees");
     }
     ifstream fin;
     fin.open(params->user_file);
@@ -329,7 +331,7 @@ void PhyloSuperHmm::restoreCheckpoint() {
     for (i=0; i<ntree; i++) {
         checkpoint->startStruct("Tree" + convertIntToString(i+1));
         if (isBrlenLinked && !getModelFactory() && checkpoint->hasKeyPrefix(""))
-            outError("Resuming HMM-MAST with -q or -p is not supported. Please rerun with -redo");
+            outError("Resuming tree mixture with -q or -p is not supported. Please rerun with -redo");
         superTreeSet[i]->restoreCheckpoint();
         checkpoint->endStruct();
     }
@@ -599,7 +601,7 @@ void PhyloSuperHmm::optimizePartRates() {
     for (int i = 0; i < npart; i++) {
         HmmPartRate opt;
         opt.tree = (IQTreeMixHmm*) at(i);
-        opt.tree->objFun = 0;
+        opt.tree->objFun = isMast() ? 1 : 0;
         opt.rate = part_info[i].part_rate;
         double min_rate = min(1.0 / at(i)->getAlnNSite(), opt.rate);
         double max_rate = max(nsites / at(i)->getAlnNSite(), opt.rate);
@@ -648,8 +650,10 @@ void PhyloSuperHmm::optimizeSharedBranches() {
     #endif
     for (i = 0; i < npart; i++) {
         IQTreeMixHmm* tree = (IQTreeMixHmm*) at(i);
-        tree->objFun = 0;
-        tree->computeFreqArray();
+        tree->objFun = isMast() ? 1 : 0;
+        double* pattern_mix_lh = new double[tree->ntree * tree->nptn];
+        tree->computeFreqArray(pattern_mix_lh);
+        delete[] pattern_mix_lh;
     }
     vector<vector<PhyloTree*> > rate_trees(ntree, vector<PhyloTree*>(npart));
     for (t = 0; t < ntree; t++)
@@ -685,7 +689,7 @@ double PhyloSuperHmm::optimizeLinkedBrlen(bool write_info, double logl_epsilon) 
             IQTreeMixHmm* tree = (IQTreeMixHmm*) at(i);
             tree->brlen_scale = 1.0;
             tree->optimizeModelParameters(false, logl_epsilon);
-            score += tree->backLogLike;
+            score += isMast() ? tree->getCurScore() : tree->backLogLike;
             mast_score += tree->getCurScore();
         }
         // the scaling by the linked RHAS model
@@ -698,7 +702,7 @@ double PhyloSuperHmm::optimizeLinkedBrlen(bool write_info, double logl_epsilon) 
             ((PhyloSuperTreePlen*)superTreeSet[t])->mapBranchLen();
         }
         if (write_info)
-            cout << step+1 << ". HMM log-likelihood with shared branch lengths: " << score << endl;
+            cout << step+1 << ". " << (isMast() ? "MAST" : "HMM") << " log-likelihood with shared branch lengths: " << score << endl;
         if (score < prev_score + logl_epsilon || step == params->num_param_iterations - 1)
             break;
         prev_score = score;

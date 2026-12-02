@@ -380,6 +380,11 @@ string IQTreeMixHmm::optimizeModelParameters(bool printInfo, double logl_epsilon
         ans = optimizeModelParamMAST(printInfo, logl_epsilon);
     }
     
+    else if (params->treemix_optimize_methods == "mast" && isBrlenLinked) {
+        // -q or -p: the branch lengths are optimized across the partitions
+        ans = optimizeModelParamMAST(printInfo, logl_epsilon);
+    }
+
     else if (params->treemix_optimize_methods == "mast") {
         isTMixOptimEngine = true;
         objFun = 1;
@@ -551,11 +556,13 @@ string IQTreeMixHmm::optimizeModelParamMAST(bool printInfo, double logl_epsilon)
     // change the objective function to MAST model
     objFun = 1;
 
-    cout << setprecision(5) << "Estimate MAST model parameters (epsilon = " << logl_epsilon << ")" << endl;
+    if (printInfo)
+        cout << setprecision(5) << "Estimate MAST model parameters (epsilon = " << logl_epsilon << ")" << endl;
 
     score = computeLikelihood();
     
-    cout << "1. Initial MAST log-likelihood: " << score << endl;
+    if (printInfo)
+        cout << "1. Initial MAST log-likelihood: " << score << endl;
 
     prev_score = score;
 
@@ -564,7 +571,9 @@ string IQTreeMixHmm::optimizeModelParamMAST(bool printInfo, double logl_epsilon)
         saveHmmParams(snapshot);
 
         // optimize tree branches
-        if (isEdgeLenRestrict) {
+        if (isBrlenLinked) {
+            // -q or -p: the branch lengths are optimized across the partitions
+        } else if (isEdgeLenRestrict) {
             // +TR model : branches with the same partition information across the trees are restricted the same
             score = optimizeAllBranchLensByBFGS(gradient_epsilon, logl_epsilon);
         } else {
@@ -578,9 +587,11 @@ string IQTreeMixHmm::optimizeModelParamMAST(bool printInfo, double logl_epsilon)
         score = optimizeAllRHASModels(gradient_epsilon, score, pattern_mix_lh);
         
         // optimize tree weights
-        score = IQTreeMix::optimizeTreeWeightsByEM(pattern_mix_lh, logl_epsilon, max_steps_tree_weight, tree_weight_converge);
+        if (!isTreeWeightFixed)
+            score = IQTreeMix::optimizeTreeWeightsByEM(pattern_mix_lh, logl_epsilon, max_steps_tree_weight, tree_weight_converge);
 
-        cout << step+2 << ". Current MAST log-likelihood: " << score << endl;
+        if (printInfo)
+            cout << step+2 << ". Current MAST log-likelihood: " << score << endl;
 
         if (score < prev_score + logl_epsilon) {
             // converged, but a step that went downhill must not be kept

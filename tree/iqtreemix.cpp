@@ -2418,10 +2418,12 @@ string IQTreeMix::optimizeModelParameters(bool printInfo, double logl_epsilon) {
     // cout << "Initial trees:" << endl;
     // showTree();
     // cout << setprecision(5) << "Estimate model parameters (logl epsilon = " << logl_epsilon << ", gradient epsilon = " << gradient_epsilon << ")" << endl;
-    cout << setprecision(5) << "Estimate model parameters (epsilon = " << logl_epsilon << ")" << endl;
+    if (printInfo)
+        cout << setprecision(5) << "Estimate model parameters (epsilon = " << logl_epsilon << ")" << endl;
     score = computeLikelihood();
-    cout << "1. Initial log-likelihood: " << score;
-    if (verbose_mode >= VB_MED) {
+    if (printInfo)
+        cout << "1. Initial log-likelihood: " << score;
+    if (printInfo && verbose_mode >= VB_MED) {
         cout << " weights=(";
         for (i=0; i<ntree; i++) {
             if (i>0)
@@ -2430,7 +2432,8 @@ string IQTreeMix::optimizeModelParameters(bool printInfo, double logl_epsilon) {
         }
         cout << ")";
     }
-    cout << endl;
+    if (printInfo)
+        cout << endl;
 
     bool is_ptnfrq_posterior = false;
 
@@ -2642,8 +2645,9 @@ string IQTreeMix::optimizeModelParameters(bool printInfo, double logl_epsilon) {
             }
         }
 
-        cout << step+2 << ". Current log-likelihood: " << score;
-        if (verbose_mode >= VB_MED) {
+        if (printInfo)
+            cout << step+2 << ". Current log-likelihood: " << score;
+        if (printInfo && verbose_mode >= VB_MED) {
             cout << " weights=(";
             for (i=0; i<ntree; i++) {
                 if (i>0)
@@ -2652,7 +2656,8 @@ string IQTreeMix::optimizeModelParameters(bool printInfo, double logl_epsilon) {
             }
             cout << ")";
         }
-        cout << endl;
+        if (printInfo)
+            cout << endl;
 
         if (score < prev_score + logl_epsilon) {
             // the round decreased the likelihood; the state cannot be reverted here, so warn
@@ -2685,13 +2690,15 @@ string IQTreeMix::optimizeModelParameters(bool printInfo, double logl_epsilon) {
     ptn_invar = prev_ptn_invar;
     
     // show the weights
-    cout << "Final estimation on weights:" << endl;
-    for (i = 0; i < ntree; i++) {
-        if (i > 0)
-            cout << ",";
-        cout << weights[i];
+    if (printInfo) {
+        cout << "Final estimation on weights:" << endl;
+        for (i = 0; i < ntree; i++) {
+            if (i > 0)
+                cout << ",";
+            cout << weights[i];
+        }
+        cout << endl;
     }
-    cout << endl;
     
     return getTreeString();
 }

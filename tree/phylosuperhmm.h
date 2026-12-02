@@ -140,6 +140,9 @@ public:
     // number of shared branch length parameters
     int getNSharedBranches();
 
+    // whether the MAST model is used instead of HMM-MAST
+    bool isMast() { return params->treemix_optimize_methods == "mast"; }
+
     // a set of phylosupertrees
     vector<PhyloSuperTree*> superTreeSet;
 };

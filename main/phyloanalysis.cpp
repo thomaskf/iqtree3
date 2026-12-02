@@ -939,12 +939,12 @@ void reportTree(ofstream &out, Params &params, PhyloTree &tree, double tree_lh, 
             path_lh += t->pathLogLike;
             df += t->modelHmm->getNParameters();
         }
-        if (phyloSuperHmm->isBrlenLinked) {
-            // the shared branch lengths and the partition rates
-            df += phyloSuperHmm->getNSharedBranches();
-            if (params.partition_type == BRLEN_SCALE)
-                df += phyloSuperHmm->size() - 1;
-        }
+    }
+    if (phyloSuperHmm && phyloSuperHmm->isBrlenLinked) {
+        // the shared branch lengths and the partition rates
+        df += phyloSuperHmm->getNSharedBranches();
+        if (params.partition_type == BRLEN_SCALE)
+            df += phyloSuperHmm->size() - 1;
     }
 
     double AIC_score, AICc_score, BIC_score;
@@ -1027,7 +1027,7 @@ void reportTree(ofstream &out, Params &params, PhyloTree &tree, double tree_lh, 
         out << " - measured in number of mutations and frequency shifts per site: " << totalLen << endl;
         out << " - measured in number of substitutions per site (divided by N^2): " << totalLen / (N * N) << endl;
     } else {
-        if (treemix == nullptr) {
+        if (treemix == nullptr && phyloSuperHmm == NULL) {
             out << "Total tree length (sum of branch lengths): " << totalLen << endl;
         } else if (phyloSuperHmm != NULL) {
             out << "Total tree lengths (sum of branch lengths):";
@@ -1429,6 +1429,17 @@ void reportSubstitutionProcess(ostream &out, Params &params, IQTree &tree)
                 out << left << (*it)->getModelName() << " " << stree->part_info[part].part_rate  << "  " << (*it)->getModelNameParams(show_full_params) << endl;
         }
         out << endl;
+        if (tree.isTreeMix() && !params.optimize_params_use_hmm) {
+            out << "Tree weights of each partition:" << endl;
+            for (it = stree->begin(), part = 0; it != stree->end(); it++, part++) {
+                out.width(4);
+                out << right << (part+1) << " ";
+                for (size_t k = 0; k < ((IQTreeMix*)(*it))->weights.size(); k++)
+                    out << " " << ((IQTreeMix*)(*it))->weights[k];
+                out << endl;
+            }
+            out << endl;
+        }
         /*
         for (it = stree->begin(), part = 0; it != stree->end(); it++, part++) {
             reportModel(out, *(*it));
@@ -4962,7 +4973,7 @@ IQTree *newIQTree(Params &params, Alignment *alignment) {
     if (isTreeMix && alignment->isSuperAlignment() && params.num_bootstrap_samples > 0)
         outError("Standard bootstrap is not supported for tree mixture model on partitioned alignment");
     if (isTreeMix && alignment->isSuperAlignment() && params.num_runs > 1 && params.partition_type != BRLEN_OPTIMIZE)
-        outError("--runs is not supported for HMM-MAST with -q or -p");
+        outError("--runs is not supported for tree mixture with -q or -p");
     if (alignment->isSuperAlignment()) {
         if (params.partition_type == TOPO_UNLINKED) {
             if (isTreeMix) {
