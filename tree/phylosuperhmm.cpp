@@ -156,6 +156,9 @@ void PhyloSuperHmm::computeInitialTree(LikelihoodKernel kernel, istream* in) {
         ss.seekg(ios_base::beg);
         tmixhmm->computeInitialTree(kernel, &ss);
     }
+    // re-link the trees
+    for (int i = 0; i < superTreeSet.size(); i++)
+        superTreeSet[i]->linkTrees();
 }
 
 void PhyloSuperHmm::setRootNode(const char *my_root, bool multi_taxa) {
