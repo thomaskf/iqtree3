@@ -17,6 +17,8 @@ IQTreeMixHmm::IQTreeMixHmm() : IQTreeMix(), PhyloHmm() {
     isTMixOptimEngine = false;
     isBrlenLinked = false;
     brlen_scale = 1.0;
+    isWeightedLh = false;
+    useWeightedSteps = true;
 }
 
 IQTreeMixHmm::IQTreeMixHmm(Params &params, Alignment *aln) : IQTreeMix(params, aln), PhyloHmm(getAlnNSite(), ntree) {
@@ -29,6 +31,8 @@ IQTreeMixHmm::IQTreeMixHmm(Params &params, Alignment *aln) : IQTreeMix(params, a
     isTMixOptimEngine = false;
     isBrlenLinked = false;
     brlen_scale = 1.0;
+    isWeightedLh = false;
+    useWeightedSteps = true;
 }
 
 IQTreeMixHmm::~IQTreeMixHmm() {
@@ -150,7 +154,7 @@ void IQTreeMixHmm::computeLogLikelihoodSiteTree(int updateTree) {
     }
 
     // reorganize the array
-    // #pragma omp parallel for schedule(static) num_threads(num_threads) if (num_threads > 1)
+    #pragma omp parallel for schedule(static) num_threads(num_threads) if (num_threads > 1)
     for (int j = 0; j < ntree; j++) {
         int k = nsite;
         int l = j;
@@ -166,6 +170,8 @@ void IQTreeMixHmm::computeLogLikelihoodSiteTree(int updateTree) {
 }
 
 double IQTreeMixHmm::computeLikelihood(double *pattern_lh, bool save_log_value) {
+    if (isWeightedLh)
+        return computeWeightedLikelihood();
     if (objFun == 1)
         return IQTreeMix::computeLikelihood(pattern_lh, save_log_value);
     
@@ -251,6 +257,8 @@ double IQTreeMixHmm::optimizeAllBranchLensByBFGS(double gradient_epsilon, double
         step++;
         for (int i = 0; i < branch_group.size(); i++) {
             score = optimizeBranchGroup(i, gradient_epsilon);
+            if (verbose_mode < VB_MED)
+                continue;
             if (objFun == 1) // MAST
                 cout << ".. Current MAST log-likelihood: " << score << endl;
             else // HMM
@@ -264,7 +272,7 @@ double IQTreeMixHmm::optimizeAllBranches(double* pattern_mix_lh, int my_iteratio
     double score;
     
     // update the ptn_freq array according to the marginal probabilities along each site for each tree
-    computeFreqArray(pattern_mix_lh);
+    computeFreqArray(pattern_mix_lh, false);
     for (int i = 0; i < ntree; i++) {
         IQTreeMix::optimizeAllBranchesOneTree(i, my_iterations, tolerance, maxNRStep);
     }
@@ -276,13 +284,18 @@ double IQTreeMixHmm::optimizeAllSubstModels(double gradient_epsilon, double* pat
     double score;
     if (isLinkModel) {
         // for linked subsitution model
-        // use BFGS method
-        resetPtnOrigFreq();
+        // use BFGS method (HMM: on the posterior-weighted log-likelihood)
+        if (objFun == 0 && useWeightedSteps) {
+            computeFreqArray(pattern_mix_lh, false);
+            isWeightedLh = true;
+        } else
+            resetPtnOrigFreq();
         models[0]->optimizeParameters(gradient_epsilon);
+        isWeightedLh = false;
     } else {
         // for unlinked subsitution model
         // use EM method
-        computeFreqArray(pattern_mix_lh);
+        computeFreqArray(pattern_mix_lh, false);
         for (int i = 0; i < ntree; i++) {
             models[i]->optimizeParameters(gradient_epsilon);
         }
@@ -295,9 +308,14 @@ double IQTreeMixHmm::optimizeAllRHASModels(double gradient_epsilon, double score
     if (anySiteRate) {
         if (isLinkSiteRate) {
             // for linked RHAS model
-            // use BFGS method
-            resetPtnOrigFreq();
+            // use BFGS method (HMM: on the posterior-weighted log-likelihood)
+            if (objFun == 0 && useWeightedSteps) {
+                computeFreqArray(pattern_mix_lh, false);
+                isWeightedLh = true;
+            } else
+                resetPtnOrigFreq();
             site_rates[0]->optimizeParameters(gradient_epsilon);
+            isWeightedLh = false;
             // under -q, the shared branch lengths cannot absorb the rescaling
             if (!isBrlenLinked || params->partition_type != BRLEN_FIX) {
                 double mean_rate = site_rates[0]->rescaleRates();
@@ -310,7 +328,7 @@ double IQTreeMixHmm::optimizeAllRHASModels(double gradient_epsilon, double score
         } else {
             // for unlinked RHAS model
             // use EM method
-            computeFreqArray(pattern_mix_lh);
+            computeFreqArray(pattern_mix_lh, false);
             for (int i = 0; i < ntree; i++) {
                 site_rates[i]->optimizeParameters(gradient_epsilon);
             }
@@ -454,6 +472,11 @@ string IQTreeMixHmm::optimizeModelParamHMM(bool printInfo, double logl_epsilon) 
     if (verbose_mode >= VB_MED)
         cout << "after optimizing probability array, HMM likelihood = " << score << endl;
     
+    int step_base = 0;
+    // phase 1: fast steps with fixed posteriors; phase 2: steps on the HMM likelihood
+    // (under -q/-p, phase 2 is skipped as the outer loop repeats the steps)
+    for (int phase = 0; phase < (isBrlenLinked ? 1 : 2); phase++) {
+    useWeightedSteps = (phase == 0);
     prev_score = score;
 
     for (step = 0; step < optimize_steps; step++) {
@@ -467,8 +490,19 @@ string IQTreeMixHmm::optimizeModelParamHMM(bool printInfo, double logl_epsilon) 
         if (params->fixed_branch_length != BRLEN_FIX && !isBrlenLinked) {
             if (isEdgeLenRestrict) {
                 // +TR model : branches with the same partition information across the trees are restricted the same
-                // use BFGS method
-                score = optimizeAllBranchLensByBFGS(gradient_epsilon, logl_epsilon);
+                // use BFGS method on the posterior-weighted log-likelihood, repeated a few times
+                if (!useWeightedSteps)
+                    score = optimizeAllBranchLensByBFGS(gradient_epsilon, logl_epsilon);
+                for (int em = 0; em < 5 && useWeightedSteps; em++) {
+                    double em_score = score;
+                    computeFreqArray(nullptr, false);
+                    isWeightedLh = true;
+                    optimizeAllBranchLensByBFGS(gradient_epsilon, logl_epsilon);
+                    isWeightedLh = false;
+                    score = computeLikelihood();
+                    if (score < em_score + logl_epsilon)
+                        break;
+                }
             } else {
                 score = optimizeAllBranches();
             }
@@ -498,7 +532,7 @@ string IQTreeMixHmm::optimizeModelParamHMM(bool printInfo, double logl_epsilon) 
         ASSERT(score > em_score - HMM_EM_TOLERANCE);
 
         if (printInfo)
-            cout << step+2 << ". Current HMM log-likelihood: " << score << endl;
+            cout << step_base+step+2 << ". Current HMM log-likelihood: " << score << endl;
 
         if (score < prev_score + logl_epsilon) {
             // converged, but a step that went downhill must not be kept
@@ -518,6 +552,9 @@ string IQTreeMixHmm::optimizeModelParamHMM(bool printInfo, double logl_epsilon) 
 
         prev_score = score;
     }
+    step_base += step + 1;
+    }
+    useWeightedSteps = true;
 
     backLogLike = score;
     // computeMaxPath();
@@ -752,6 +789,24 @@ void IQTreeMixHmm::showParameters(ostream& out) {
     out << endl << endl;
     
     out << "BEST HMM SCORE FOUND :" << fixed << setprecision(5) << backLogLike << endl;
+}
+
+// the posterior-weighted log-likelihood of the trees
+double IQTreeMixHmm::computeWeightedLikelihood() {
+    double score = 0.0;
+    if (isLinkSiteRate)
+        storeTree0RHAS();
+    for (int t = 0; t < ntree; t++) {
+        PhyloTree* ptree = at(t)->getRate()->getTree();
+        at(t)->getRate()->setTree(at(t));
+        if (isLinkSiteRate)
+            copyRHASfrTree0(t);
+        at(t)->initializeAllPartialLh();
+        at(t)->clearAllPartialLH();
+        score += at(t)->computeLikelihood();
+        at(t)->getRate()->setTree(ptree);
+    }
+    return score;
 }
 
 // compute the log-likelihoods for a single tree t

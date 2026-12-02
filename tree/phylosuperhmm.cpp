@@ -420,7 +420,7 @@ void PhyloSuperHmm::restoreBranchLengths(DoubleVector &lenvec, int startid, Phyl
     test the best number of threads
 */
 int PhyloSuperHmm::testNumThreads() {
-    int bestNThres = size();
+    int bestNThres = min((int)size(), countPhysicalCPUCores());
     setNumThreads(bestNThres);
     return bestNThres;
 }

@@ -1500,7 +1500,7 @@ double IQTreeMix::optimizeTreeWeightsByEM(double* pattern_mix_lh, double logl_ep
     double prev_score, score = 0.0;
     int step;
 
-    prev_score = computeLikelihood();
+    prev_score = computeLikelihood_combine();
     
     tmp_weights.resize(ntree);
     // save the previous weights
@@ -2003,7 +2003,7 @@ void IQTreeMix::setNumThreads(int num_threads) {
 */
 int IQTreeMix::testNumThreads() {
     // int bestNThres = at(0)->testNumThreads();
-    int bestNThres = size();
+    int bestNThres = min((int)size(), countPhysicalCPUCores());
     setNumThreads(bestNThres);
     return bestNThres;
 }
@@ -2374,7 +2374,7 @@ string IQTreeMix::optimizeModelParameters(bool printInfo, double logl_epsilon) {
     size_t i, ptn;
     // substep2_tot is never used
     // n is never used
-    int step, m, substep1, nsubstep1, nsubstep1_start, nsubstep1_max, nsubstep2_start, nsubstep2_max, substep2, nsubstep2; // , substep2_tot;
+    int step, substep1, nsubstep1, nsubstep1_start, nsubstep1_max, nsubstep2_start, nsubstep2_max, substep2, nsubstep2; // , substep2_tot;
     double* pattern_mix_lh;
     double curr_epsilon;
     double prev_score, prev_score1, prev_score2, score, t_score;
@@ -2534,7 +2534,7 @@ string IQTreeMix::optimizeModelParameters(bool printInfo, double logl_epsilon) {
                     } else {
                         // call computeFreqArray() once after optimizeAllBranches()
                         optimizeAllBranches(1, logl_epsilon);
-                        computeFreqArray(pattern_mix_lh, true);
+                        computeFreqArray(pattern_mix_lh, false);
                     }
                     if (verbose_mode >= VB_MED) {
                         score = computeLikelihood();
@@ -2636,8 +2636,9 @@ string IQTreeMix::optimizeModelParameters(bool printInfo, double logl_epsilon) {
                 score = optimizeTreeWeightsByBFGS(gradient_epsilon);
                 tree_weight_converge = true;
             } else {
-                m = 1 + step / 100;
-                score = optimizeTreeWeightsByEM(pattern_mix_lh, gradient_epsilon, m, tree_weight_converge);  // loop max n times
+                score = optimizeTreeWeightsByEM(pattern_mix_lh, gradient_epsilon, 1000, tree_weight_converge);
+                if (is_ptnfrq_posterior)
+                    computeFreqArray(pattern_mix_lh, false);
             }
             if (verbose_mode >= VB_MED) {
                 score = computeLikelihood();

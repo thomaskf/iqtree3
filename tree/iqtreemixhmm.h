@@ -32,6 +32,15 @@ public:
 
     // the scaling of the branch lengths by the linked RHAS model
     double brlen_scale;
+
+    // whether computeLikelihood() returns the posterior-weighted log-likelihood of the trees
+    bool isWeightedLh;
+
+    // whether the linked models and +TR branches are optimized with fixed posteriors (first phase)
+    bool useWeightedSteps;
+
+    // the log-likelihood of the trees weighted by the fixed posterior probabilities (ptn_freq)
+    double computeWeightedLikelihood();
     
     /**
      default constructor

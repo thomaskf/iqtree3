@@ -489,8 +489,14 @@ void PhyloHmm::computeMarginalProb(ostream* out) {
     double* mprob = marginal_prob;
     int i;
     
-    computeBackLikeArray();
-    computeFwdLikeArray();
+    // the backward and forward arrays are independent
+    #pragma omp parallel sections num_threads(2) if (omp_get_max_threads() > 1)
+    {
+        #pragma omp section
+        computeBackLikeArray();
+        #pragma omp section
+        computeFwdLikeArray();
+    }
 
     if (out != nullptr) {
         *out << "# Marginal probabilities" << endl;
@@ -544,8 +550,14 @@ void PhyloHmm::computeMarginalTransitProb() {
     int sq_ncat = ncat * ncat;
     int k;
     
-    computeBackLikeArray();
-    computeFwdLikeArray();
+    // the backward and forward arrays are independent
+    #pragma omp parallel sections num_threads(2) if (omp_get_max_threads() > 1)
+    {
+        #pragma omp section
+        computeBackLikeArray();
+        #pragma omp section
+        computeFwdLikeArray();
+    }
 
     // cout << "Marginal transition probabilities:" << endl;
     for (int i=1; i<=nsite-1; i++) {
