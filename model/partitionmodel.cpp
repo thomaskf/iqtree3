@@ -903,6 +903,8 @@ double PartitionModel::optimizeParameters(int fixed_len, bool write_info, double
     PhyloSuperTree *tree = (PhyloSuperTree*)site_rate->getTree();
     double prev_tree_lh = -DBL_MAX, tree_lh = 0.0;
     int ntrees = tree->size();
+    if (tree->isTreeMix() && ((PhyloSuperHmm*)tree)->isBrlenLinked)
+        return ((PhyloSuperHmm*)tree)->optimizeLinkedBrlen(write_info, logl_epsilon);
 
     for (int step = 0; step < Params::getInstance().model_opt_steps; step++) {
         tree_lh = 0.0;

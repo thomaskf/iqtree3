@@ -42,8 +42,8 @@ PhyloSuperTreePlen::PhyloSuperTreePlen(SuperAlignment *alignment)
 	}
 }
 */
-PhyloSuperTreePlen::PhyloSuperTreePlen(SuperAlignment *alignment, int partition_type)
-: PhyloSuperTree(alignment)
+PhyloSuperTreePlen::PhyloSuperTreePlen(SuperAlignment *alignment, int partition_type, bool create_tree)
+: PhyloSuperTree(alignment, false, create_tree)
 {
     memset(allNNIcases_computed, 0, 5*sizeof(int));
 //    fixed_rates = false;

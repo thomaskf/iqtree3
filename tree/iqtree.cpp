@@ -639,6 +639,9 @@ void IQTree::computeInitialTree(LikelihoodKernel kernel, istream* in) {
         if (mesgExist) {
             cout << endl;
         }
+        // tree mixture model: unroot before the initial branch lengths
+        if (rooted && params->model_name.find("+T") != string::npos)
+            convertToUnrooted();
         
         // show a warning if users want to perform tree dating (with mcmc) but supply an unrooted tree
         if (params->dating_method == "mcmctree"
@@ -1069,7 +1072,7 @@ void IQTree::initializeModel(Params &params, string model_name, ModelsBlock *mod
     try {
         if (!getModelFactory()) {
             if (isSuperTree()) {
-                if (params.partition_type == BRLEN_OPTIMIZE || params.partition_type == TOPO_UNLINKED) {
+                if (params.partition_type == BRLEN_OPTIMIZE || params.partition_type == TOPO_UNLINKED || isTreeMix()) {
                     setModelFactory(new PartitionModel(params, (PhyloSuperTree*) this, models_block));
                 } else {
                     setModelFactory(new PartitionModelPlen(params, (PhyloSuperTreePlen*) this, models_block));

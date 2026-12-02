@@ -112,6 +112,21 @@ public:
 
     virtual void printResultTree(string suffix);
     
+    // optimize the parameters with the branch lengths shared across partitions (-q or -p)
+    double optimizeLinkedBrlen(bool write_info, double logl_epsilon);
+
+    // optimize the shared branch lengths of all trees
+    void optimizeSharedBranches();
+
+    // optimize the rate of each partition (-p)
+    void optimizePartRates();
+
+    // normalize the partition rates to mean 1 (-p)
+    void normalizePartRates();
+
+    // whether the branch lengths are shared across partitions (-q or -p)
+    bool isBrlenLinked;
+
     // a set of phylosupertrees
     vector<PhyloSuperTree*> superTreeSet;
 };

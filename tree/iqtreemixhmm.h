@@ -20,10 +20,18 @@ struct HmmParamSnapshot {
     vector<DoubleVector> brlens;   // branch lengths of every tree
     DoubleVector prob_arr;         // HMM category probabilities
     DoubleVector tran_par;         // HMM transition model parameters
+    double brlen_scale;            // scaling of the branch lengths by the linked RHAS model
 };
 
 class IQTreeMixHmm : public IQTreeMix, public PhyloHmm {
+    friend class PhyloSuperHmm;
 public:
+
+    // whether the branch lengths are shared across partitions (-q or -p)
+    bool isBrlenLinked;
+
+    // the scaling of the branch lengths by the linked RHAS model
+    double brlen_scale;
     
     /**
      default constructor

@@ -5,6 +5,17 @@
 //
 
 #include "phylosuperhmm.h"
+#include "phylosupertreeplen.h"
+
+// the k-th trees of all partitions with shared branch lengths (-q or -p)
+class PhyloSuperTreePlenHmm : public PhyloSuperTreePlen
+{
+public:
+    PhyloSuperTreePlenHmm(SuperAlignment *alignment, int partition_type) : PhyloSuperTreePlen(alignment, partition_type, false) {}
+
+    // the partition trees keep their own buffers
+    virtual void initializeAllPartialLh() override;
+};
 
 // get the trees inside the infile
 void getTreesInFile(char* infile, vector<string>& treestrs) {
@@ -51,6 +62,7 @@ int getNumTreesInFile(char* infile) {
     constructor
 */
 PhyloSuperHmm::PhyloSuperHmm() : PhyloSuperTree() {
+    isBrlenLinked = false;
 }
 
 /**
@@ -67,14 +79,30 @@ PhyloSuperHmm::PhyloSuperHmm(SuperAlignment *alignment, Params &params) : PhyloS
         push_back(new IQTreeMixHmm(params, alignment->partitions[i]));
     }
 
+    isBrlenLinked = (params.partition_type == BRLEN_FIX || params.partition_type == BRLEN_SCALE);
+    for (i = 0; i < npart && isBrlenLinked; i++) {
+        ((IQTreeMixHmm*) at(i))->isBrlenLinked = true;
+        part_info[i].part_rate = 1.0;
+    }
+
     for (i = 0; i < ntree; i++) {
-        PhyloSuperTree* stree = new PhyloSuperTree(alignment, false, false);
+        PhyloSuperTree* stree;
+        if (isBrlenLinked)
+            stree = new PhyloSuperTreePlenHmm(alignment, params.partition_type);
+        else
+            stree = new PhyloSuperTree(alignment, false, false);
         for (j = 0; j < npart; j++) {
             IQTreeMixHmm* mtreeHmm = (IQTreeMixHmm*) at(j);
             stree->push_back(mtreeHmm->at(i));
+            stree->part_info[j].part_rate = 1.0;
         }
         superTreeSet.push_back(stree);
     }
+}
+
+void PhyloSuperTreePlenHmm::initializeAllPartialLh() {
+    if (!central_partial_lh)
+        central_partial_lh = aligned_alloc<double>(1);
 }
 
 /**
@@ -121,6 +149,8 @@ void PhyloSuperHmm::initializeModel(Params &params, string model_name, ModelsBlo
     if (params.treemix_optimize_methods != "hmm") {
         outError("Tree mixture model on partitioned alignment only support HMM model. Use -hmmster option");
     }
+    if (isBrlenLinked && (params.fixed_branch_length == BRLEN_FIX || params.link_alpha || params.link_model))
+        outError("-blfix, --link-alpha and --link-model are not supported for HMM-MAST with -q or -p");
     int npart = size();
     size_t i;
     IQTree::initializeModel(params, model_name, models_block);
@@ -129,6 +159,18 @@ void PhyloSuperHmm::initializeModel(Params &params, string model_name, ModelsBlo
     for (i = 0; i < npart; i++) {
         IQTreeMixHmm* treeMixHmm = (IQTreeMixHmm*) at(i);
         treeMixHmm->initializeModel(params, model_name, models_block);
+        if (isBrlenLinked && treeMixHmm->isEdgeLenRestrict)
+            outError("+TR is not supported for HMM-MAST with -q or -p");
+        if (isBrlenLinked && treeMixHmm->aln->seq_type == SEQ_CODON)
+            outError("Codon data is not supported for HMM-MAST with -q or -p");
+    }
+    // re-link the trees
+    for (i = 0; i < superTreeSet.size(); i++) {
+        if (superTreeSet[i]->rooted)
+            superTreeSet[i]->convertToUnrooted();
+        superTreeSet[i]->PhyloSuperTree::linkTrees();
+        if (isBrlenLinked)
+            ((PhyloSuperTreePlen*)superTreeSet[i])->mapBranchLen();
     }
 }
 
@@ -158,7 +200,15 @@ void PhyloSuperHmm::computeInitialTree(LikelihoodKernel kernel, istream* in) {
     }
     // re-link the trees
     for (int i = 0; i < superTreeSet.size(); i++)
-        superTreeSet[i]->linkTrees();
+        superTreeSet[i]->PhyloSuperTree::linkTrees();
+    if (isBrlenLinked) {
+        // the shared branch lengths start from the weighted averages
+        isBrlenLinked = false;
+        computeBranchLengths();
+        isBrlenLinked = true;
+        for (int i = 0; i < superTreeSet.size(); i++)
+            ((PhyloSuperTreePlen*)superTreeSet[i])->mapBranchLen();
+    }
 }
 
 void PhyloSuperHmm::setRootNode(const char *my_root, bool multi_taxa) {
@@ -256,6 +306,8 @@ void PhyloSuperHmm::restoreCheckpoint() {
     // load the trees
     for (i=0; i<ntree; i++) {
         checkpoint->startStruct("Tree" + convertIntToString(i+1));
+        if (isBrlenLinked && !getModelFactory() && checkpoint->hasKeyPrefix(""))
+            outError("Resuming HMM-MAST with -q or -p is not supported. Please rerun with -redo");
         superTreeSet[i]->restoreCheckpoint();
         checkpoint->endStruct();
     }
@@ -381,6 +433,8 @@ void PhyloSuperHmm::restoreModelCheckpoint() {
     compute the weighted average of branch lengths over the weighted tree of partitions
 */
 void PhyloSuperHmm::computeBranchLengths() {
+    if (isBrlenLinked)
+        return;
     if (verbose_mode >= VB_DEBUG)
         cout << "Assigning branch lengths for full tree with weighted average..." << endl;
     
@@ -498,4 +552,137 @@ void PhyloSuperHmm::printResultTree(string suffix) {
     }
     if (verbose_mode >= VB_MED)
         cout << "Partition trees printed to " << part_tree_file_name << endl;
+}
+
+// the rate of a partition shared by all its trees (-p)
+class HmmPartRate : public Optimization {
+public:
+    IQTreeMixHmm *tree;
+    double rate;
+    virtual double computeFunction(double value) override {
+        for (size_t t = 0; t < tree->size(); t++)
+            tree->at(t)->scaleLength(value / rate);
+        tree->clearAllPartialLH();
+        rate = value;
+        return -tree->computeLikelihood();
+    }
+};
+
+void PhyloSuperHmm::optimizePartRates() {
+    int npart = size();
+    double nsites = getAlnNSite();
+    #ifdef _OPENMP
+    #pragma omp parallel for schedule(dynamic) if(num_threads > 1)
+    #endif
+    for (int i = 0; i < npart; i++) {
+        HmmPartRate opt;
+        opt.tree = (IQTreeMixHmm*) at(i);
+        opt.tree->objFun = 0;
+        opt.rate = part_info[i].part_rate;
+        double min_rate = min(1.0 / at(i)->getAlnNSite(), opt.rate);
+        double max_rate = max(nsites / at(i)->getAlnNSite(), opt.rate);
+        double negative_lh, ferror;
+        double x = opt.minimizeOneDimen(min_rate, opt.rate, max_rate, params->min_branch_length, &negative_lh, &ferror);
+        opt.computeFunction(x);
+        part_info[i].part_rate = x;
+    }
+    normalizePartRates();
+}
+
+void PhyloSuperHmm::normalizePartRates() {
+    int npart = size();
+    double nsites = getAlnNSite();
+    double sum = 0.0;
+    for (int i = 0; i < npart; i++)
+        sum += part_info[i].part_rate * at(i)->getAlnNSite();
+    sum /= nsites;
+    for (int i = 0; i < npart; i++)
+        part_info[i].part_rate /= sum;
+    for (int t = 0; t < superTreeSet.size(); t++) {
+        superTreeSet[t]->scaleLength(sum);
+        for (int i = 0; i < npart; i++)
+            superTreeSet[t]->part_info[i].part_rate = part_info[i].part_rate;
+    }
+}
+
+void PhyloSuperHmm::optimizeSharedBranches() {
+    int npart = size();
+    int ntree = superTreeSet.size();
+    int i, t;
+    // the posterior probabilities of the trees along the sites
+    #ifdef _OPENMP
+    #pragma omp parallel for schedule(dynamic) if(num_threads > 1)
+    #endif
+    for (i = 0; i < npart; i++) {
+        IQTreeMixHmm* tree = (IQTreeMixHmm*) at(i);
+        tree->objFun = 0;
+        tree->computeFreqArray();
+    }
+    for (t = 0; t < ntree; t++) {
+        vector<PhyloTree*> rate_trees(npart);
+        for (i = 0; i < npart; i++) {
+            PhyloTree* ptree = ((IQTreeMixHmm*) at(i))->at(t);
+            rate_trees[i] = ptree->getRate()->getTree();
+            ptree->getRate()->setTree(ptree);
+        }
+        superTreeSet[t]->optimizeAllBranches();
+        for (i = 0; i < npart; i++)
+            ((IQTreeMixHmm*) at(i))->at(t)->getRate()->setTree(rate_trees[i]);
+    }
+    for (i = 0; i < npart; i++)
+        at(i)->clearAllPartialLH();
+}
+
+double PhyloSuperHmm::optimizeLinkedBrlen(bool write_info, double logl_epsilon) {
+    int npart = size();
+    int ntree = superTreeSet.size();
+    bool fixed_rates = (params->partition_type == BRLEN_FIX);
+    double score = 0.0, prev_score = -DBL_MAX, mast_score = 0.0;
+    for (int step = 0; step < params->num_param_iterations; step++) {
+        // the parameters of each partition, except the branch lengths
+        score = mast_score = 0.0;
+        #ifdef _OPENMP
+        #pragma omp parallel for reduction(+: score, mast_score) schedule(dynamic) if(num_threads > 1)
+        #endif
+        for (int i = 0; i < npart; i++) {
+            IQTreeMixHmm* tree = (IQTreeMixHmm*) at(i);
+            tree->brlen_scale = 1.0;
+            tree->optimizeModelParameters(false, logl_epsilon);
+            score += tree->backLogLike;
+            mast_score += tree->getCurScore();
+        }
+        // the scaling by the linked RHAS model
+        for (int i = 0; i < npart; i++)
+            if (!fixed_rates)
+                part_info[i].part_rate *= ((IQTreeMixHmm*) at(i))->brlen_scale;
+        for (int t = 0; t < ntree; t++) {
+            for (int i = 0; i < npart; i++)
+                superTreeSet[t]->part_info[i].part_rate = part_info[i].part_rate;
+            ((PhyloSuperTreePlen*)superTreeSet[t])->mapBranchLen();
+        }
+        if (write_info)
+            cout << step+1 << ". HMM log-likelihood with shared branch lengths: " << score << endl;
+        if (score < prev_score + logl_epsilon || step == params->num_param_iterations - 1)
+            break;
+        prev_score = score;
+        // several passes of the shared branch lengths and the partition rates
+        double pass_score = score;
+        for (int pass = 0; pass < 10; pass++) {
+            optimizeSharedBranches();
+            if (!fixed_rates)
+                optimizePartRates();
+            double new_score = 0.0;
+            #ifdef _OPENMP
+            #pragma omp parallel for reduction(+: new_score) schedule(dynamic) if(num_threads > 1)
+            #endif
+            for (int i = 0; i < npart; i++)
+                new_score += at(i)->computeLikelihood();
+            if (new_score < pass_score + logl_epsilon)
+                break;
+            pass_score = new_score;
+        }
+    }
+    if (!fixed_rates)
+        normalizePartRates();
+    return mast_score;
 }

@@ -939,6 +939,13 @@ void reportTree(ofstream &out, Params &params, PhyloTree &tree, double tree_lh, 
             path_lh += t->pathLogLike;
             df += t->modelHmm->getNParameters();
         }
+        if (phyloSuperHmm->isBrlenLinked) {
+            // the shared branch lengths and the partition rates
+            for (i = 0; i < phyloSuperHmm->getNumTrees(); i++)
+                df += phyloSuperHmm->superTreeSet[i]->branchNum;
+            if (params.partition_type == BRLEN_SCALE)
+                df += phyloSuperHmm->size() - 1;
+        }
     }
 
     double AIC_score, AICc_score, BIC_score;
@@ -4951,16 +4958,19 @@ IQTree *newIQTree(Params &params, Alignment *alignment) {
     IQTree *tree;
     // check whether it is a multitree mixture model
     bool isTreeMix = (params.model_name.find("+T") != string::npos);
+    if (isTreeMix && params.is_rooted)
+        outError("Tree mixture model requires unrooted trees. Please remove the option -rooted");
+    if (isTreeMix && alignment->isSuperAlignment() && params.num_bootstrap_samples > 0)
+        outError("Standard bootstrap is not supported for tree mixture model on partitioned alignment");
+    if (isTreeMix && alignment->isSuperAlignment() && params.num_runs > 1 && params.partition_type != BRLEN_OPTIMIZE)
+        outError("--runs is not supported for HMM-MAST with -q or -p");
     if (alignment->isSuperAlignment()) {
         if (params.partition_type == TOPO_UNLINKED) {
             if (isTreeMix) {
                 outError("Topology-unlinked partition model is not supported for multitree mixture model");
             }
             tree = new PhyloSuperTreeUnlinked((SuperAlignment*)alignment);
-        } else if (params.partition_type != BRLEN_OPTIMIZE) {
-            if (isTreeMix) {
-                outError("Edge-linked partition models are not supported for multitree mixture model");
-            }
+        } else if (params.partition_type != BRLEN_OPTIMIZE && !isTreeMix) {
             tree = new PhyloSuperTreePlen((SuperAlignment*)alignment, params.partition_type);
         } else {
             if (isTreeMix) {
@@ -5452,7 +5462,7 @@ void runPhyloAnalysis(Params &params, Checkpoint *checkpoint, IQTree *&tree, Ali
 //    }
 
     if(verbose_mode >= VB_MED){
-        if(tree->isSuperTree() && params.partition_type != BRLEN_OPTIMIZE){
+        if(tree->isSuperTree() && params.partition_type != BRLEN_OPTIMIZE && !tree->isTreeMix()){
             ((PhyloSuperTreePlen*) tree)->printNNIcasesNUM();
         }
     }

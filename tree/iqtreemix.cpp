@@ -586,6 +586,9 @@ void IQTreeMix::initializeModel(Params &params, string model_name, ModelsBlock *
         if (anySiteRate) {
             params.optimize_alg_gammai = "BFGS";
             params.optimize_alg_freerate = "2-BFGS";
+            // under -q or -p, optimize rates and proportions jointly to keep the mean rate at 1
+            if (params.partition_type == BRLEN_FIX || params.partition_type == BRLEN_SCALE)
+                params.optimize_alg_freerate = "1-BFGS";
             if (isLinkSiteRate) {
                 if (siterate_names[0] != "E")
                     curr_model += "+" + siterate_names[0];
@@ -623,6 +626,10 @@ void IQTreeMix::initializeModel(Params &params, string model_name, ModelsBlock *
             models[i]->setTree(at(i));
         }
     }
+    // the trees are unrooted, so the models must be reversible
+    for (i=0; i<models.size(); i++)
+        if (!models[i]->isReversible())
+            outError("Tree mixture model requires reversible substitution models");
     
     // handle the linked or unlinked site rate(s)
     if (anySiteRate) {
@@ -1778,6 +1785,7 @@ void IQTreeMix::setParams(Params* params) {
  * Branches of different trees with the same partition share the same ID
  */
 void IQTreeMix::computeBranchID() {
+    branch_group.clear();
     StrVector taxname;
     NodeVector nodes1, nodes2;
     Split* split;
@@ -1793,7 +1801,7 @@ void IQTreeMix::computeBranchID() {
     DoubleVector lenvec;
     IntVector ids;
     
-    // convert the trees to unrooted if they are rooted
+    // convert the trees to unrooted if they are rooted (safety net)
     for (i=0; i<size(); i++) {
         if (at(i)->rooted) {
             at(i)->convertToUnrooted();

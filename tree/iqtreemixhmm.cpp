@@ -15,6 +15,8 @@ IQTreeMixHmm::IQTreeMixHmm() : IQTreeMix(), PhyloHmm() {
     objAlgo[0] = "HMM";
     objAlgo[1] = "MAST";
     isTMixOptimEngine = false;
+    isBrlenLinked = false;
+    brlen_scale = 1.0;
 }
 
 IQTreeMixHmm::IQTreeMixHmm(Params &params, Alignment *aln) : IQTreeMix(params, aln), PhyloHmm(getAlnNSite(), ntree) {
@@ -25,6 +27,8 @@ IQTreeMixHmm::IQTreeMixHmm(Params &params, Alignment *aln) : IQTreeMix(params, a
     objAlgo[0] = "HMM";
     objAlgo[1] = "MAST";
     isTMixOptimEngine = false;
+    isBrlenLinked = false;
+    brlen_scale = 1.0;
 }
 
 IQTreeMixHmm::~IQTreeMixHmm() {
@@ -294,10 +298,14 @@ double IQTreeMixHmm::optimizeAllRHASModels(double gradient_epsilon, double score
             // use BFGS method
             resetPtnOrigFreq();
             site_rates[0]->optimizeParameters(gradient_epsilon);
-            double mean_rate = site_rates[0]->rescaleRates();
-            for (int t = 0; t < ntree; t++) {
-                at(t)->scaleLength(mean_rate);
-                at(t)->clearAllPartialLH();
+            // under -q, the shared branch lengths cannot absorb the rescaling
+            if (!isBrlenLinked || params->partition_type != BRLEN_FIX) {
+                double mean_rate = site_rates[0]->rescaleRates();
+                brlen_scale *= mean_rate;
+                for (int t = 0; t < ntree; t++) {
+                    at(t)->scaleLength(mean_rate);
+                    at(t)->clearAllPartialLH();
+                }
             }
         } else {
             // for unlinked RHAS model
@@ -336,6 +344,7 @@ void IQTreeMixHmm::saveHmmParams(HmmParamSnapshot& snapshot) {
 
     snapshot.prob_arr.assign(prob, prob + ncat);
     modelHmm->saveParameters(snapshot.tran_par);
+    snapshot.brlen_scale = brlen_scale;
 }
 
 void IQTreeMixHmm::restoreHmmParams(HmmParamSnapshot& snapshot) {
@@ -351,6 +360,7 @@ void IQTreeMixHmm::restoreHmmParams(HmmParamSnapshot& snapshot) {
     for (int i = 0; i < ncat; i++)
         prob_log[i] = log(prob[i]);
     modelHmm->restoreParameters(snapshot.tran_par);
+    brlen_scale = snapshot.brlen_scale;
     clearAllPartialLH();
 }
 
@@ -407,7 +417,7 @@ string IQTreeMixHmm::optimizeModelParamHMM(bool printInfo, double logl_epsilon) 
     HmmParamSnapshot snapshot;
 
     // the edges with the same partition among the trees are initialized as the same length
-    if (params->fixed_branch_length != BRLEN_FIX && !params->HMM_no_avg_brlen) {
+    if (params->fixed_branch_length != BRLEN_FIX && !params->HMM_no_avg_brlen && !isBrlenLinked) {
         setAvgLenEachBranchGrp();
     } else if (verbose_mode >= VB_MED) {
         cout << "No averaging the branch lengths during initialisation" << endl;
@@ -449,7 +459,7 @@ string IQTreeMixHmm::optimizeModelParamHMM(bool printInfo, double logl_epsilon) 
         // if params->HMM_no_avg_brlen, then no optimization of branch lengths at the first iteration
         // if (params->fixed_branch_length != BRLEN_FIX &&
         //    !(step==0 && params->HMM_no_avg_brlen)) {
-        if (params->fixed_branch_length != BRLEN_FIX) {
+        if (params->fixed_branch_length != BRLEN_FIX && !isBrlenLinked) {
             if (isEdgeLenRestrict) {
                 // +TR model : branches with the same partition information across the trees are restricted the same
                 // use BFGS method
@@ -639,7 +649,7 @@ int IQTreeMixHmm::getNParameters(int obj_fun) {
             break;
     }
     // for branch parameters
-    if (params->fixed_branch_length != BRLEN_FIX) {
+    if (params->fixed_branch_length != BRLEN_FIX && !isBrlenLinked) {
         if (isEdgeLenRestrict) {
             if (verbose_mode >= VB_MED)
                 cout << " branch groups (for branch-len-restricted) : " << branch_group.size() << endl;
