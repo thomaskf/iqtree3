@@ -1472,7 +1472,11 @@ void IQTreeMix::checkBranchGrp() {
         for (j = 0; j < branch_group[i].size(); j++) {
             treeIdx = branch_group[i].at(j) / nbranch;
             branchIdx = branch_group[i].at(j) % nbranch;
-            grp_len += branch_len[treeIdx].at(branchIdx) * weights[treeIdx] / sum_treeweight;
+            // plain mean if all trees of the group have zero weight
+            if (sum_treeweight > 0.0)
+                grp_len += branch_len[treeIdx].at(branchIdx) * weights[treeIdx] / sum_treeweight;
+            else
+                grp_len += branch_len[treeIdx].at(branchIdx) / branch_group[i].size();
         }
         for (j = 0; j < branch_group[i].size(); j++) {
             treeIdx = branch_group[i].at(j) / nbranch;
