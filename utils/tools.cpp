@@ -3352,6 +3352,15 @@ void parseArg(int argc, char *argv[], Params &params) {
                     throw "Wrong probability for -hmm_min_stran";
                 continue;
             }
+            if (strcmp(argv[cnt], "-hmm_min_len") == 0) {
+                cnt++;
+                if (cnt >= argc)
+                    throw "Use -hmm_min_len <minimum run length of the trees>";
+                params.HMM_min_len = convert_int(argv[cnt]);
+                if (params.HMM_min_len < 1)
+                    throw "Wrong minimum run length for -hmm_min_len";
+                continue;
+            }
             if (strcmp(argv[cnt], "-hmm_no_avg_brlen") == 0) {
                 params.HMM_no_avg_brlen = true;
                 continue;
@@ -5538,6 +5547,8 @@ void parseArg(int argc, char *argv[], Params &params) {
     } else {
         params.optimize_params_use_hmm = false;
     }
+    if (params.HMM_min_len > 1 && !params.optimize_params_use_hmm)
+        outError("-hmm_min_len needs the HMM-MAST model (-hmmster with a +T model)");
 
 //    if (params.do_au_test)
 //        outError("The AU test is temporarily disabled due to numerical issue when bp-RELL=0");
@@ -7293,6 +7304,7 @@ void Params::setDefault() {
     optimize_params_use_hmm_gm = false;
     HMM_no_avg_brlen = false;
     HMM_min_stran = 0.0;
+    HMM_min_len = 1;
     treemix_optimize_methods = "mast"; // default is MAST
 
     fixed_branch_length = BRLEN_OPTIMIZE;

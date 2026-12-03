@@ -19,12 +19,14 @@ PhyloHmm::PhyloHmm() {
     fwd_array = nullptr;
     marginal_prob = nullptr;
     marginal_tran = nullptr;
+    minlen = 1;
 }
 
 PhyloHmm::PhyloHmm(int n_site, int n_cat) {
     
     nsite = n_site;
     ncat = n_cat;
+    minlen = min(Params::getInstance().HMM_min_len, max(n_site, 1));
     
     // allocate memory for the arrays
     size_t prob_size = get_safe_upper_limit(ncat);
@@ -75,6 +77,8 @@ PhyloHmm::~PhyloHmm() {
 // prerequisite: array site_like_cat has been updated (i.e. computeLogLikelihoodSiteTree() has been invoked)
 // note: site_like_cat[i * ntree + j] : log-likelihood of site nsite-i-1 and tree j
 double PhyloHmm::computeBackLike(bool showInterRst) {
+    if (minlen > 1)
+        return computeMinLen(0);
     int showlines = 5;
     size_t pre_k = 0;
     size_t k;
@@ -112,6 +116,8 @@ double PhyloHmm::computeBackLike(bool showInterRst) {
 
 // path with max log-likelihood
 double PhyloHmm::computeMaxPath() {
+    if (minlen > 1)
+        return computeMinLenPath();
     size_t pre_k = 0;
     size_t i,j,k,l;
     double* pre_work;
@@ -194,6 +200,23 @@ double PhyloHmm::computeMaxPath() {
 
 // optimize probabilities using EM algorithm
 double PhyloHmm::optimizeProbEM() {
+    if (minlen > 1) {
+        // initial probabilities from the marginal probabilities of the first site
+        computeMinLen(1);
+        double sum = 0.0;
+        for (int j = 0; j < ncat; j++) {
+            prob[j] = max(marginal_prob[j], MIN_PROB);
+            sum += prob[j];
+        }
+        for (int j = 0; j < ncat; j++)
+            prob[j] /= sum;
+        computeLogProb();
+        // bwd_array[j] : backward value of the first site
+        double* e0 = site_like_cat + (size_t)(nsite - 1) * ncat;
+        for (int j = 0; j < ncat; j++)
+            work_arr[j] = e0[j] + bwd_array[j];
+        return logDotProd(prob_log, work_arr, ncat);
+    }
     size_t pre_k = 0;
     size_t k;
     size_t i,j;
@@ -489,6 +512,9 @@ void PhyloHmm::computeMarginalProb(ostream* out) {
     double* mprob = marginal_prob;
     int i;
     
+    if (minlen > 1) {
+        computeMinLen(1);
+    } else {
     // the backward and forward arrays are independent
     #pragma omp parallel sections num_threads(2) if (omp_get_max_threads() > 1)
     {
@@ -496,6 +522,7 @@ void PhyloHmm::computeMarginalProb(ostream* out) {
         computeBackLikeArray();
         #pragma omp section
         computeFwdLikeArray();
+    }
     }
 
     if (out != nullptr) {
@@ -511,7 +538,8 @@ void PhyloHmm::computeMarginalProb(ostream* out) {
             *out << i+1;
         score = logDotProd(f_array, b_array, ncat);
         for (size_t j=0; j<ncat; j++) {
-            mprob[j] = exp(f_array[j]+b_array[j]-score);
+            if (minlen == 1)
+                mprob[j] = exp(f_array[j]+b_array[j]-score);
             if (out != nullptr)
                 *out << "\t" << mprob[j];
         }
@@ -524,7 +552,7 @@ void PhyloHmm::computeMarginalProb(ostream* out) {
         if (i == 0 || score > max_score) max_score = score;
     }
 
-    if (verbose_mode >= VB_DEBUG) {
+    if (verbose_mode >= VB_DEBUG && minlen == 1) {
         // logDotProd(fwd[t],bwd[t]) must be site-independent and equal the backward log-likelihood
         double back_like = computeBackLike();
         double spread = max_score - min_score;
@@ -539,6 +567,10 @@ void PhyloHmm::computeMarginalProb(ostream* out) {
 
 // compute the marginal probabilities for transitions between every pair of sites
 void PhyloHmm::computeMarginalTransitProb() {
+    if (minlen > 1) {
+        computeMinLen(2);
+        return;
+    }
     double score; // , sum;
     double* f_array = fwd_array;
     double* b_array = bwd_array + ncat;
@@ -617,3 +649,199 @@ void PhyloHmm::computeMarginalTransitProb() {
 }*/
 
 
+// Minimum run length L: after a switch, the tree is kept for L sites, then it
+// stays with A[j][j] or switches. Prefix sums of the site log-likelihoods make a
+// block O(1), so a pass is O(nsite * ncat^2). Arrays are in forward site order.
+
+static inline double logAdd(double a, double b) {
+    if (a < b) std::swap(a, b);
+    return (b == -INFINITY) ? a : a + log1p(exp(b - a));
+}
+
+// ml_cum[(s+1)*k+j]: sum over sites 0..s for tree j
+void PhyloHmm::computeMinLenCum() {
+    int n = nsite, k = ncat;
+    ml_cum.resize((size_t)(n + 1) * k);
+    for (int j = 0; j < k; j++) {
+        long double c = 0.0;
+        ml_cum[j] = 0.0;
+        for (int s = 0; s < n; s++) {
+            c += site_like_cat[(size_t)(n - 1 - s) * k + j];
+            ml_cum[(size_t)(s + 1) * k + j] = (double)c;
+        }
+    }
+}
+
+double PhyloHmm::computeMinLen(int post) {
+    int n = nsite, k = ncat, L = minlen;
+    double* la = modelHmm->getTransitLog(1);
+    double* F = fwd_array;
+    double* N = site_like_cat_fwd;
+    double* B = bwd_array;
+    computeMinLenCum();
+    double* C = ml_cum.data();
+
+    // forward
+    for (int j = 0; j < k; j++) {
+        F[j] = prob_log[j] + C[k + j];
+        N[j] = -INFINITY;
+    }
+    for (int t = 1; t < n; t++) {
+        double* f0 = F + (size_t)(t - 1) * k;
+        double* f1 = F + (size_t)t * k;
+        double* nt = N + (size_t)t * k;
+        for (int i = 0; i < k; i++) {
+            double x = -INFINITY;
+            for (int j = 0; j < k; j++)
+                if (j != i)
+                    x = logAdd(x, f0[j] + la[j * k + i]);
+            nt[i] = x;
+        }
+        int s = t - L + 1;
+        for (int j = 0; j < k; j++) {
+            double e = C[(size_t)(t + 1) * k + j] - C[(size_t)t * k + j];
+            double x = f0[j] + la[j * k + j] + e;
+            if (s >= 1)
+                x = logAdd(x, N[(size_t)s * k + j] + C[(size_t)(t + 1) * k + j] - C[(size_t)s * k + j]);
+            f1[j] = x;
+        }
+    }
+    // free states at the end, and blocks cut by the end
+    double score = -INFINITY;
+    for (int j = 0; j < k; j++) {
+        score = logAdd(score, F[(size_t)(n - 1) * k + j]);
+        for (int s = max(1, n - L + 1); s < n; s++)
+            score = logAdd(score, N[(size_t)s * k + j] + C[(size_t)n * k + j] - C[(size_t)s * k + j]);
+    }
+    if (post == 0)
+        return score;
+
+    // backward; M: sites from s given a block of tree i entered at s
+    vector<double> M((size_t)n * k);
+    for (int j = 0; j < k; j++)
+        B[(size_t)(n - 1) * k + j] = 0.0;
+    for (int t = n - 1; t >= 1; t--) {
+        int e = t + L - 1;
+        for (int i = 0; i < k; i++)
+            M[(size_t)t * k + i] = (e <= n - 1) ? C[(size_t)(e + 1) * k + i] - C[(size_t)t * k + i] + B[(size_t)e * k + i]
+                                                : C[(size_t)n * k + i] - C[(size_t)t * k + i];
+        double* b0 = B + (size_t)(t - 1) * k;
+        double* b1 = B + (size_t)t * k;
+        for (int j = 0; j < k; j++) {
+            double x = la[j * k + j] + C[(size_t)(t + 1) * k + j] - C[(size_t)t * k + j] + b1[j];
+            for (int i = 0; i < k; i++)
+                if (i != j)
+                    x = logAdd(x, la[j * k + i] + M[(size_t)t * k + i]);
+            b0[j] = x;
+        }
+    }
+
+    // marginal probabilities: free state + blocks entered at t-L+2..t
+    ml_gcum.assign((size_t)(n + 1) * k, 0.0);
+    double* G = ml_gcum.data();
+    for (int t = 0; t < n; t++)
+        for (int j = 0; j < k; j++)
+            G[(size_t)(t + 1) * k + j] = G[(size_t)t * k + j] +
+                ((t >= 1) ? exp(N[(size_t)t * k + j] + M[(size_t)t * k + j] - score) : 0.0);
+    for (int t = 0; t < n; t++) {
+        int s = max(0, t - L + 2);
+        for (int j = 0; j < k; j++)
+            marginal_prob[(size_t)t * k + j] = exp(F[(size_t)t * k + j] + B[(size_t)t * k + j] - score) +
+                G[(size_t)(t + 1) * k + j] - G[(size_t)s * k + j];
+    }
+
+    // expected transitions from the free states between sites t and t+1
+    if (post == 2) {
+        for (int t = 0; t < n - 1; t++) {
+            double* mt = marginal_tran + (size_t)t * k * k;
+            for (int j = 0; j < k; j++)
+                for (int i = 0; i < k; i++) {
+                    double to = (i == j) ? C[(size_t)(t + 2) * k + j] - C[(size_t)(t + 1) * k + j] + B[(size_t)(t + 1) * k + j]
+                                         : M[(size_t)(t + 1) * k + i];
+                    mt[j * k + i] = exp(F[(size_t)t * k + j] + la[j * k + i] + to - score);
+                }
+        }
+    }
+    return score;
+}
+
+double PhyloHmm::computeMinLenPath() {
+    int n = nsite, k = ncat, L = minlen;
+    double* la = modelHmm->getTransitLog(1);
+    double* V = fwd_array;
+    double* W = site_like_cat_fwd;
+    // next_cat: tree before a block entered at t; blk: free j at t ends a block
+    vector<char> blk((size_t)n * k, 0);
+    computeMinLenCum();
+    double* C = ml_cum.data();
+    for (int j = 0; j < k; j++) {
+        V[j] = prob_log[j] + C[k + j];
+        W[j] = -INFINITY;
+    }
+    for (int t = 1; t < n; t++) {
+        double* v0 = V + (size_t)(t - 1) * k;
+        for (int i = 0; i < k; i++) {
+            double x = -INFINITY;
+            int from = 0;
+            for (int j = 0; j < k; j++)
+                if (j != i && v0[j] + la[j * k + i] > x) {
+                    x = v0[j] + la[j * k + i];
+                    from = j;
+                }
+            W[(size_t)t * k + i] = x;
+            next_cat[(size_t)t * k + i] = from;
+        }
+        int s = t - L + 1;
+        for (int j = 0; j < k; j++) {
+            double x = v0[j] + la[j * k + j] + C[(size_t)(t + 1) * k + j] - C[(size_t)t * k + j];
+            if (s >= 1) {
+                double y = W[(size_t)s * k + j] + C[(size_t)(t + 1) * k + j] - C[(size_t)s * k + j];
+                if (y > x) {
+                    x = y;
+                    blk[(size_t)t * k + j] = 1;
+                }
+            }
+            V[(size_t)t * k + j] = x;
+        }
+    }
+    // best end: a free state, or a block cut by the end
+    double best = -INFINITY;
+    int bj = 0, bs = -1;
+    for (int j = 0; j < k; j++) {
+        if (V[(size_t)(n - 1) * k + j] > best) {
+            best = V[(size_t)(n - 1) * k + j];
+            bj = j;
+            bs = -1;
+        }
+        for (int s = max(1, n - L + 1); s < n; s++) {
+            double y = W[(size_t)s * k + j] + C[(size_t)n * k + j] - C[(size_t)s * k + j];
+            if (y > best) {
+                best = y;
+                bj = j;
+                bs = s;
+            }
+        }
+    }
+    // trace back
+    int t = n - 1, j = bj;
+    if (bs >= 0) {
+        for (int u = bs; u < n; u++)
+            site_categories[u] = j;
+        t = bs - 1;
+        j = next_cat[(size_t)bs * k + j];
+    }
+    while (t >= 0) {
+        if (blk[(size_t)t * k + j]) {
+            int s = t - L + 1;
+            for (int u = s; u <= t; u++)
+                site_categories[u] = j;
+            t = s - 1;
+            j = next_cat[(size_t)s * k + j];
+        } else {
+            site_categories[t] = j;
+            t--;
+        }
+    }
+    pathLogLike = best;
+    return best;
+}

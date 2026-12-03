@@ -1880,6 +1880,9 @@ public:
     /** minimum value allowed for HMM transition probability between the same tree (category) */
     double HMM_min_stran;
 
+    /** minimum run length of the trees in the HMM */
+    int HMM_min_len;
+
     /** optimization methods: hmm / hmm2mast / mast2hmm / mast */
     string treemix_optimize_methods;
 

@@ -159,8 +159,23 @@ public:
 
     // compute the marginal probabilities for transitions between every pair of sites
     void computeMarginalTransitProb();
+
+    // minimum run length of the trees (-hmm_min_len)
+    int minlen;
     
 private:
+
+    // minimum run length: log-likelihood; post 1: marginal_prob, post 2: also marginal_tran
+    double computeMinLen(int post);
+
+    // minimum run length: path with max log-likelihood
+    double computeMinLenPath();
+
+    // minimum run length: prefix sums of the site log-likelihoods
+    void computeMinLenCum();
+
+    // prefix sums of the site log-likelihoods and of the block posteriors
+    vector<double> ml_cum, ml_gcum;
 
     // compute the log values of prob
     void computeLogProb();

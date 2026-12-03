@@ -788,6 +788,8 @@ void IQTreeMixHmm::showParameters(ostream& out) {
     }
     out << endl << endl;
     
+    if (minlen > 1)
+        out << "Minimum run length of the trees : " << minlen << endl << endl;
     out << "BEST HMM SCORE FOUND :" << fixed << setprecision(5) << backLogLike << endl;
 }
 

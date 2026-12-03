@@ -966,6 +966,8 @@ void reportTree(ofstream &out, Params &params, PhyloTree &tree, double tree_lh, 
     if (hmm_mode) {
         out << "Log-likelihood of the maximum-probability path: "
             << path_lh << endl;
+        if (params.HMM_min_len > 1)
+            out << "Minimum run length of the trees: " << params.HMM_min_len << endl;
     }
 
     // mAIC report

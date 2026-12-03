@@ -94,7 +94,15 @@ double ModelHmm::optimizeParametersByEM() {
         }
         marginalTran += sq_ncat;
     }
-    optx = optx / (double)(phylo_hmm->nsite-1);
+    if (phylo_hmm->minlen > 1) {
+        // only the transitions from the free states are counted
+        double sum = 0.0;
+        for (k=0; k<(phylo_hmm->nsite-1)*sq_ncat; k++)
+            sum += phylo_hmm->marginal_tran[k];
+        optx = optx / sum;
+    } else {
+        optx = optx / (double)(phylo_hmm->nsite-1);
+    }
     if (optx < MIN_TRAN_PROB)
         optx = MIN_TRAN_PROB;
     if (optx < Params::getInstance().HMM_min_stran)
