@@ -1880,6 +1880,12 @@ public:
     /** minimum value allowed for HMM transition probability between the same tree (category) */
     double HMM_min_stran;
 
+    /** number of rate classes of the HMM (tree x rate model) */
+    int HMM_nrate;
+
+    /** minimum run length of the tree chain of the HMM */
+    int HMM_min_len;
+
     /** optimization methods: hmm / hmm2mast / mast2hmm / mast */
     string treemix_optimize_methods;
 

@@ -3352,6 +3352,24 @@ void parseArg(int argc, char *argv[], Params &params) {
                     throw "Wrong probability for -hmm_min_stran";
                 continue;
             }
+            if (strcmp(argv[cnt], "-hmm_rate") == 0) {
+                cnt++;
+                if (cnt >= argc)
+                    throw "Use -hmm_rate <number of HMM rate classes>";
+                params.HMM_nrate = convert_int(argv[cnt]);
+                if (params.HMM_nrate < 1)
+                    throw "Wrong number of rate classes for -hmm_rate";
+                continue;
+            }
+            if (strcmp(argv[cnt], "-hmm_min_len") == 0) {
+                cnt++;
+                if (cnt >= argc)
+                    throw "Use -hmm_min_len <minimum run length of the trees>";
+                params.HMM_min_len = convert_int(argv[cnt]);
+                if (params.HMM_min_len < 1)
+                    throw "Wrong minimum run length for -hmm_min_len";
+                continue;
+            }
             if (strcmp(argv[cnt], "-hmm_no_avg_brlen") == 0) {
                 params.HMM_no_avg_brlen = true;
                 continue;
@@ -3361,8 +3379,8 @@ void parseArg(int argc, char *argv[], Params &params) {
                 if (cnt >= argc)
                     throw "Use -tmix_opt_method <hmm/mast>";
                 params.treemix_optimize_methods = argv[cnt];
-                if (strcmp(argv[cnt], "hmm") != 0 && strcmp(argv[cnt], "mast") != 0)
-                    throw "Use -tmix_opt_method <hmm/mast>";
+                if (strcmp(argv[cnt], "hmm") != 0 && strcmp(argv[cnt], "mast") != 0 && strcmp(argv[cnt], "mast2hmm") != 0)
+                    throw "Use -tmix_opt_method <hmm/mast/mast2hmm>";
                 continue;
             }
 			if (strcmp(argv[cnt], "-brent") == 0) {
@@ -5538,6 +5556,11 @@ void parseArg(int argc, char *argv[], Params &params) {
     } else {
         params.optimize_params_use_hmm = false;
     }
+    if ((params.HMM_nrate > 1 || params.HMM_min_len > 1) && params.partition_file)
+        outError("-hmm_rate and -hmm_min_len are not available for partitioned data yet");
+    if ((params.HMM_nrate > 1 || params.HMM_min_len > 1) && (!params.optimize_params_use_hmm ||
+        (params.treemix_optimize_methods != "hmm" && params.treemix_optimize_methods != "mast2hmm")))
+        outError("-hmm_rate and -hmm_min_len need the HMM-MAST model (-hmmster with a +T model)");
 
 //    if (params.do_au_test)
 //        outError("The AU test is temporarily disabled due to numerical issue when bp-RELL=0");
@@ -7293,6 +7316,8 @@ void Params::setDefault() {
     optimize_params_use_hmm_gm = false;
     HMM_no_avg_brlen = false;
     HMM_min_stran = 0.0;
+    HMM_nrate = 1;
+    HMM_min_len = 1;
     treemix_optimize_methods = "mast"; // default is MAST
 
     fixed_branch_length = BRLEN_OPTIMIZE;

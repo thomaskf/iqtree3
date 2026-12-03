@@ -159,10 +159,50 @@ public:
 
     // compute the marginal probabilities for transitions between every pair of sites
     void computeMarginalTransitProb();
+
+    // tree x rate model (-hmm_rate), minimum run length (-hmm_min_len)
+
+    // number of rate classes and minimum run length of the trees
+    int nrate, minlen;
+
+    // transition model of the rate classes
+    ModelHmm* modelRate;
+
+    // initial probabilities of the (tree, rate) states, prob_tr[j*nrate+c]
+    double* prob_tr;
+
+    // site_lh_tr[s*ncat*nrate + j*nrate + c]: site s, tree j, rate c
+    double* site_lh_tr;
+
+    // marginal probabilities, same layout
+    double* marginal_prob_tr;
+
+    // expected numbers of tree and rate transitions
+    DoubleVector cnt_tree, cnt_rate;
+
+    // rate class along the sites with max posterior probability
+    int* site_rate_cat;
+
+    bool isTreeRate() { return nrate > 1 || minlen > 1; }
+
+    // set up the tree x rate model
+    void initTreeRate(int n_rate, int min_len);
+
+    // log-likelihood of the tree x rate model
+    double computeTreeRateLike();
+
+    // E-step; returns the log-likelihood
+    double estepTreeRate();
+
+    // initial probabilities from the marginal probabilities of the first site
+    void setProbTreeRate();
     
 private:
 
     // compute the log values of prob
     void computeLogProb();
+
+    // transition probabilities of the trees and the rate classes
+    void getTransitTreeRate(DoubleVector& A, DoubleVector& B);
 };
 #endif

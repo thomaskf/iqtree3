@@ -11,6 +11,7 @@ ModelHmm::ModelHmm(int numcat) {
     ncat = numcat;
     sq_ncat = ncat * ncat;
     transitLog = nullptr;
+    useMinStran = true;
 }
 
 /**
@@ -102,6 +103,26 @@ double ModelHmm::optimizeParametersByEM() {
     if (optx > 1.0 - MIN_TRAN_PROB)
         optx = 1.0 - MIN_TRAN_PROB;
     return -computeFunction(optx);
+}
+
+// M-step from the expected transition counts
+void ModelHmm::setTransitFromCounts(const double* counts) {
+    double same = 0.0, sum = 0.0;
+    for (int i = 0; i < ncat; i++)
+        for (int j = 0; j < ncat; j++) {
+            sum += counts[i * ncat + j];
+            if (i == j)
+                same += counts[i * ncat + j];
+        }
+    double optx = (sum > 0.0) ? same / sum : tranSameCat;
+    if (optx < MIN_TRAN_PROB)
+        optx = MIN_TRAN_PROB;
+    if (useMinStran && optx < Params::getInstance().HMM_min_stran)
+        optx = Params::getInstance().HMM_min_stran;
+    if (optx > 1.0 - MIN_TRAN_PROB)
+        optx = 1.0 - MIN_TRAN_PROB;
+    tranSameCat = optx;
+    computeLogTransits();
 }
 
 void ModelHmm::saveParameters(DoubleVector& params) {

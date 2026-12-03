@@ -963,7 +963,9 @@ void reportTree(ofstream &out, Params &params, PhyloTree &tree, double tree_lh, 
     out << "Corrected Akaike information criterion (AICc) score: " << AICc_score << endl;
     out << "Bayesian information criterion (BIC) score: " << BIC_score << endl;
 
-    if (hmm_mode) {
+    if (hmm_mode && hmmtree && hmmtree->isTreeRate()) {
+        hmmtree->reportTreeRate(out);
+    } else if (hmm_mode) {
         out << "Log-likelihood of the maximum-probability path: "
             << path_lh << endl;
     }

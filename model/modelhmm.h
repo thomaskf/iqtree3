@@ -92,8 +92,14 @@ public:
     
     virtual int getNParameters();
 
+    // M-step from the expected transition counts (counts[i*ncat+j])
+    virtual void setTransitFromCounts(const double* counts);
+
     // probability of transition between the same category
     double tranSameCat;
+
+    // whether -hmm_min_stran applies (not for the rate chain)
+    bool useMinStran;
 
 protected:
     

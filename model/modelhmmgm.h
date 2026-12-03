@@ -67,6 +67,9 @@ public:
 
     virtual void restoreParameters(DoubleVector& params);
 
+    // M-step from the expected transition counts (counts[i*ncat+j])
+    virtual void setTransitFromCounts(const double* counts);
+
 protected:
     
     int ndim; // number of dimensions
@@ -94,6 +97,9 @@ private:
 
     // compute the log values of transition matrix
     virtual void computeLogTransits();
+
+    // bound the stay probabilities after normalization
+    void clampStay();
 
     /**
      Optimize the transition matrix by EM algorithm

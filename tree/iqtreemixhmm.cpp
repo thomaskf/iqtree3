@@ -19,6 +19,8 @@ IQTreeMixHmm::IQTreeMixHmm() : IQTreeMix(), PhyloHmm() {
     brlen_scale = 1.0;
     isWeightedLh = false;
     useWeightedSteps = true;
+    optimRate = -1;
+    ptn_lh_tr = ptn_w_tr = nullptr;
 }
 
 IQTreeMixHmm::IQTreeMixHmm(Params &params, Alignment *aln) : IQTreeMix(params, aln), PhyloHmm(getAlnNSite(), ntree) {
@@ -33,10 +35,16 @@ IQTreeMixHmm::IQTreeMixHmm(Params &params, Alignment *aln) : IQTreeMix(params, a
     brlen_scale = 1.0;
     isWeightedLh = false;
     useWeightedSteps = true;
+    optimRate = -1;
+    ptn_lh_tr = ptn_w_tr = nullptr;
 }
 
 IQTreeMixHmm::~IQTreeMixHmm() {
     delete[] objAlgo;
+    if (ptn_lh_tr) {
+        aligned_free(ptn_lh_tr);
+        aligned_free(ptn_w_tr);
+    }
 }
 
 // initialize the model
@@ -75,6 +83,26 @@ void IQTreeMixHmm::initializeTransitModel(Params &params) {
 
     // set the associated PhyloHmm of modelHmm to this
     modelHmm->setPhyloHmm(this);
+
+    // tree x rate model and minimum run length
+    if (params.HMM_nrate > 1 || params.HMM_min_len > 1) {
+        if (!isLinkModel || (anySiteRate && !isLinkSiteRate))
+            outError("-hmm_rate and -hmm_min_len need linked substitution and RHAS models");
+        if (params.HMM_min_len > aln->getNSite())
+            outError("-hmm_min_len must not exceed the number of sites");
+        int m = params.HMM_nrate;
+        initTreeRate(m, params.HMM_min_len);
+        // initial scales: from 1/3 to 3 on the log scale
+        rate_scale.assign(m, 1.0);
+        for (int c = 0; m > 1 && c < m; c++)
+            rate_scale[c] = exp(log(1.0 / 3.0) + c * 2.0 * log(3.0) / (m - 1));
+        rate_share.assign(m, 1.0 / m);
+        size_t n = get_safe_upper_limit(nptn) * ntree * m;
+        ptn_lh_tr = aligned_alloc<double>(n);
+        ptn_w_tr = aligned_alloc<double>(n);
+        cout << "HMM: " << ntree << " trees x " << m << " rate classes, minimum run length of the trees: "
+             << minlen << endl;
+    }
 }
 
 // set the tree weights according to the marginal probabilities along the sites
@@ -128,6 +156,10 @@ void IQTreeMixHmm::setWeightToMarginalProb() {
 // obtain the log-likelihoods for every site and every tree
 // output site_like_cat[i * ntree + j] : log-likelihood of site nsite-i-1 and tree j
 void IQTreeMixHmm::computeLogLikelihoodSiteTree(int updateTree) {
+    if (isTreeRate()) {
+        computeSiteLhTreeRate(updateTree);
+        return;
+    }
     
     if (isLinkSiteRate && updateTree > 0) {
         // Store the RHAS variables of tree 0 to the array rhas_var
@@ -363,6 +395,12 @@ void IQTreeMixHmm::saveHmmParams(HmmParamSnapshot& snapshot) {
     snapshot.prob_arr.assign(prob, prob + ncat);
     modelHmm->saveParameters(snapshot.tran_par);
     snapshot.brlen_scale = brlen_scale;
+    if (isTreeRate()) {
+        snapshot.prob_tr_arr.assign(prob_tr, prob_tr + ncat * nrate);
+        if (modelRate)
+            modelRate->saveParameters(snapshot.rate_tran_par);
+        snapshot.rate_scale = rate_scale;
+    }
 }
 
 void IQTreeMixHmm::restoreHmmParams(HmmParamSnapshot& snapshot) {
@@ -379,6 +417,12 @@ void IQTreeMixHmm::restoreHmmParams(HmmParamSnapshot& snapshot) {
         prob_log[i] = log(prob[i]);
     modelHmm->restoreParameters(snapshot.tran_par);
     brlen_scale = snapshot.brlen_scale;
+    if (isTreeRate()) {
+        memcpy(prob_tr, snapshot.prob_tr_arr.data(), sizeof(double) * ncat * nrate);
+        if (modelRate)
+            modelRate->restoreParameters(snapshot.rate_tran_par);
+        rate_scale = snapshot.rate_scale;
+    }
     clearAllPartialLH();
 }
 
@@ -475,7 +519,7 @@ string IQTreeMixHmm::optimizeModelParamHMM(bool printInfo, double logl_epsilon) 
     int step_base = 0;
     // phase 1: fast steps with fixed posteriors; phase 2: steps on the HMM likelihood
     // (under -q/-p, phase 2 is skipped as the outer loop repeats the steps)
-    for (int phase = 0; phase < (isBrlenLinked ? 1 : 2); phase++) {
+    for (int phase = 0; phase < ((isBrlenLinked || isTreeRate()) ? 1 : 2); phase++) {
     useWeightedSteps = (phase == 0);
     prev_score = score;
 
@@ -488,7 +532,7 @@ string IQTreeMixHmm::optimizeModelParamHMM(bool printInfo, double logl_epsilon) 
         // if (params->fixed_branch_length != BRLEN_FIX &&
         //    !(step==0 && params->HMM_no_avg_brlen)) {
         if (params->fixed_branch_length != BRLEN_FIX && !isBrlenLinked) {
-            if (isEdgeLenRestrict) {
+            if (isEdgeLenRestrict || isTreeRate()) {
                 // +TR model : branches with the same partition information across the trees are restricted the same
                 // use BFGS method on the posterior-weighted log-likelihood, repeated a few times
                 if (!useWeightedSteps)
@@ -519,6 +563,13 @@ string IQTreeMixHmm::optimizeModelParamHMM(bool printInfo, double logl_epsilon) 
         score = optimizeAllRHASModels(gradient_epsilon, score);
         if (verbose_mode >= VB_MED)
             cout << "after optimizing RHAS models, HMM likelihood = " << score << endl;
+
+        // optimize the scales of the rate classes
+        if (nrate > 1) {
+            score = optimizeRateScales(gradient_epsilon);
+            if (verbose_mode >= VB_MED)
+                cout << "after optimizing rate scales, HMM likelihood = " << score << endl;
+        }
 
         // optimize transition matrix and prob array
         double em_score = score;
@@ -566,10 +617,11 @@ string IQTreeMixHmm::optimizeModelParamHMM(bool printInfo, double logl_epsilon) 
     
     // compute the corresponding score according to the tree mixture formula
     objFun = 1;
-    score = computeLikelihood();
+    // tree x rate: keep the HMM score
+    score = isTreeRate() ? backLogLike : computeLikelihood();
     
     if (printInfo)
-        cout << "Converted tree mixture likelihood = " << score << endl;
+        cout << (isTreeRate() ? "HMM likelihood (tree x rate) = " : "Converted tree mixture likelihood = ") << score << endl;
 
     setCurScore(score);
     stop_rule.setCurIt(step);
@@ -718,8 +770,15 @@ int IQTreeMixHmm::getNParameters(int obj_fun) {
         df += modelHmm->getNParameters();
         // for probability array
         if (verbose_mode >= VB_MED)
-            cout << " probability array : " << ntree - 1 << endl;
-        df += ntree - 1;
+            cout << " probability array : " << ntree * nrate - 1 << endl;
+        df += ntree * nrate - 1;
+        // tree x rate: rate transitions and scales
+        if (nrate > 1) {
+            int nscale = (params->fixed_branch_length == BRLEN_FIX) ? nrate : nrate - 1;
+            if (verbose_mode >= VB_MED)
+                cout << " rate transitions and scales : " << modelRate->getNParameters() + nscale << endl;
+            df += modelRate->getNParameters() + nscale;
+        }
     } else {
         // for MAST
         // for tree weight
@@ -788,12 +847,45 @@ void IQTreeMixHmm::showParameters(ostream& out) {
     }
     out << endl << endl;
     
+    if (isTreeRate()) {
+        if (nrate > 1) {
+            out << "Rate classes: ";
+            modelRate->showParameters(out);
+            out << "Scales of the rate classes :" << endl;
+            for (i = 0; i < nrate; i++)
+                out << (i > 0 ? "\t" : "") << fixed << setprecision(5) << rate_scale[i];
+            out << endl;
+        }
+        out << "Initial probabilities of (tree, rate class) :" << endl;
+        for (i = 0; i < ntree; i++) {
+            for (j = 0; j < nrate; j++)
+                out << (j > 0 ? "\t" : "") << fixed << setprecision(5) << prob_tr[i * nrate + j];
+            out << endl;
+        }
+        out << "Minimum run length of the trees : " << minlen << endl << endl;
+    }
     out << "BEST HMM SCORE FOUND :" << fixed << setprecision(5) << backLogLike << endl;
 }
 
 // the posterior-weighted log-likelihood of the trees
 double IQTreeMixHmm::computeWeightedLikelihood() {
     double score = 0.0;
+    if (isTreeRate()) {
+        // tree x rate: sum over (tree, rate class)
+        if (isLinkSiteRate)
+            storeTree0RHAS();
+        for (int t = 0; t < ntree; t++) {
+            if (isLinkSiteRate)
+                copyRHASfrTree0(t);
+            for (int c = 0; c < nrate; c++) {
+                if (optimRate >= 0 && c != optimRate)
+                    continue;
+                memcpy(at(t)->ptn_freq, ptn_w_tr + (size_t)(t * nrate + c) * nptn, sizeof(double) * nptn);
+                score += computeTreeRateLh(t, c, nullptr);
+            }
+        }
+        return score;
+    }
     if (isLinkSiteRate)
         storeTree0RHAS();
     for (int t = 0; t < ntree; t++) {
@@ -1065,6 +1157,28 @@ void IQTreeMixHmm::computeFreqArray(double* pattern_mix_lh, bool need_computeLik
     double* mar_prob;
     // get marginal probabilities along each site for each tree
     getMarginalProb(need_computeLike, update_which_tree);
+    if (isTreeRate()) {
+        // pattern weights of every (tree, rate class)
+        size_t nq = (size_t)ntree * nrate;
+        memset(ptn_w_tr, 0, sizeof(double) * nq * nptn);
+        rate_share.assign(nrate, 0.0);
+        for (size_t j = 0; j < nsite; j++) {
+            int ptn = aln->getPatternID(j);
+            double* mp = marginal_prob_tr + j * nq;
+            for (size_t q = 0; q < nq; q++) {
+                ptn_w_tr[q * nptn + ptn] += mp[q];
+                rate_share[q % nrate] += mp[q] / nsite;
+            }
+        }
+        for (size_t i = 0; i < ntree; i++) {
+            PhyloTree* tree = at(i);
+            memset(tree->ptn_freq, 0, sizeof(double)*nptn);
+            for (int c = 0; c < nrate; c++)
+                for (size_t p = 0; p < nptn; p++)
+                    tree->ptn_freq[p] += ptn_w_tr[(i * nrate + c) * nptn + p];
+        }
+        return;
+    }
     // #pragma omp parallel for schedule(dynamic) num_threads(num_threads) if (num_threads > 1)
     for (size_t i = 0; i < ntree; i++) {
         PhyloTree* tree = at(i);
@@ -1085,4 +1199,120 @@ void IQTreeMixHmm::getMarginalProb(bool need_computeLike, int update_which_tree)
         computeLogLikelihoodSiteTree(update_which_tree);
     }
     computeMarginalProb();
+}
+
+//--------------------------------------
+// tree x rate model
+//--------------------------------------
+
+// log-likelihood of tree t with the branches scaled by rate class c
+double IQTreeMixHmm::computeTreeRateLh(int t, int c, double* ptn_lh) {
+    double r = rate_scale[c];
+    DoubleVector lens;
+    if (r != 1.0) {
+        at(t)->saveBranchLengths(lens);
+        at(t)->scaleLength(r);
+    }
+    PhyloTree* ptree = at(t)->getRate()->getTree();
+    at(t)->getRate()->setTree(at(t));
+    at(t)->initializeAllPartialLh();
+    at(t)->clearAllPartialLH();
+    double score = at(t)->computeLikelihood(ptn_lh, true);
+    at(t)->getRate()->setTree(ptree);
+    if (r != 1.0) {
+        at(t)->restoreBranchLengths(lens);
+        at(t)->clearAllPartialLH();
+    }
+    return score;
+}
+
+// site log-likelihoods of every (tree, rate class), in forward site order
+void IQTreeMixHmm::computeSiteLhTreeRate(int updateTree) {
+    if (isLinkSiteRate)
+        storeTree0RHAS();
+    for (int t = 0; t < ntree; t++) {
+        if (updateTree > -1 && t != updateTree)
+            continue;
+        if (isLinkSiteRate)
+            copyRHASfrTree0(t);
+        for (int c = 0; c < nrate; c++)
+            computeTreeRateLh(t, c, ptn_lh_tr + (size_t)(t * nrate + c) * nptn);
+    }
+    size_t nq = (size_t)ntree * nrate;
+    #pragma omp parallel for schedule(static) num_threads(num_threads) if (num_threads > 1)
+    for (int s = 0; s < nsite; s++) {
+        int ptn = aln->getPatternID(s);
+        double* out = site_lh_tr + (size_t)s * nq;
+        for (size_t q = 0; q < nq; q++)
+            out[q] = ptn_lh_tr[q * nptn + ptn];
+    }
+}
+
+// one rate scale, on the weighted (fixed posteriors) or the HMM log-likelihood
+class HmmRateScale : public Optimization {
+public:
+    IQTreeMixHmm *tree;
+    int c;
+    virtual double computeFunction(double value) override {
+        tree->rate_scale[c] = value;
+        return -tree->computeLikelihood();
+    }
+};
+
+// optimize the scales of the rate classes, then normalize the mean rate to 1
+double IQTreeMixHmm::optimizeRateScales(double gradient_epsilon) {
+    computeFreqArray(nullptr, false);
+    isWeightedLh = true;
+    for (int c = 0; c < nrate; c++) {
+        HmmRateScale opt;
+        opt.tree = this;
+        opt.c = c;
+        optimRate = c;
+        double negative_lh, ferror;
+        double x0 = rate_scale[c];
+        double x = opt.minimizeOneDimen(min(0.001, x0), x0, max(100.0, x0), gradient_epsilon, &negative_lh, &ferror);
+        rate_scale[c] = x;
+    }
+    optimRate = -1;
+    isWeightedLh = false;
+    if (params->fixed_branch_length == BRLEN_FIX)
+        return computeLikelihood();
+    // the mean rate goes to the branch lengths
+    double mean = 0.0;
+    for (int c = 0; c < nrate; c++)
+        mean += rate_share[c] * rate_scale[c];
+    // skip if a branch would pass the upper bound
+    for (int t = 0; t < ntree; t++) {
+        DoubleVector lens;
+        at(t)->saveBranchLengths(lens);
+        for (size_t b = 0; b < lens.size(); b++)
+            if (lens[b] * mean > params->max_branch_length)
+                return computeLikelihood();
+    }
+    for (int c = 0; c < nrate; c++)
+        rate_scale[c] /= mean;
+    for (int t = 0; t < ntree; t++)
+        at(t)->scaleLength(mean);
+    clearAllPartialLH();
+    return computeLikelihood();
+}
+
+// report the rate classes and the minimum run length
+void IQTreeMixHmm::reportTreeRate(ostream& out) {
+    if (!isTreeRate())
+        return;
+    rate_share.assign(nrate, 0.0);
+    for (size_t q = 0; q < (size_t)nsite * ntree * nrate; q++)
+        rate_share[q % nrate] += marginal_prob_tr[q] / nsite;
+    if (nrate > 1) {
+        ios_base::fmtflags flags = out.flags();
+        streamsize prec = out.precision();
+        out << "HMM rate classes (scale, posterior share):";
+        for (int c = 0; c < nrate; c++)
+            out << " (" << fixed << setprecision(4) << rate_scale[c] << "," << rate_share[c] << ")";
+        out << endl;
+        out.flags(flags);
+        out.precision(prec);
+    }
+    out << "HMM minimum run length of the trees: " << minlen << endl;
 }

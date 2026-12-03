@@ -6,6 +6,8 @@
 //
 
 #include "phylohmm.h"
+#include "hmmtreerate.h"
+#include "model/modelhmmgm.h"
 
 PhyloHmm::PhyloHmm() {
     nsite = ncat = 0;
@@ -19,12 +21,20 @@ PhyloHmm::PhyloHmm() {
     fwd_array = nullptr;
     marginal_prob = nullptr;
     marginal_tran = nullptr;
+    nrate = minlen = 1;
+    modelRate = nullptr;
+    prob_tr = site_lh_tr = marginal_prob_tr = nullptr;
+    site_rate_cat = nullptr;
 }
 
 PhyloHmm::PhyloHmm(int n_site, int n_cat) {
     
     nsite = n_site;
     ncat = n_cat;
+    nrate = minlen = 1;
+    modelRate = nullptr;
+    prob_tr = site_lh_tr = marginal_prob_tr = nullptr;
+    site_rate_cat = nullptr;
     
     // allocate memory for the arrays
     size_t prob_size = get_safe_upper_limit(ncat);
@@ -67,14 +77,24 @@ PhyloHmm::~PhyloHmm() {
     aligned_free(fwd_array);
     aligned_free(marginal_prob);
     aligned_free(marginal_tran);
+    if (prob_tr) {
+        aligned_free(prob_tr);
+        aligned_free(site_lh_tr);
+        aligned_free(marginal_prob_tr);
+        aligned_free(site_rate_cat);
+    }
     
     delete(modelHmm);
+    if (modelRate)
+        delete(modelRate);
 }
 
 // compute backward log-likelihood
 // prerequisite: array site_like_cat has been updated (i.e. computeLogLikelihoodSiteTree() has been invoked)
 // note: site_like_cat[i * ntree + j] : log-likelihood of site nsite-i-1 and tree j
 double PhyloHmm::computeBackLike(bool showInterRst) {
+    if (isTreeRate())
+        return computeTreeRateLike();
     int showlines = 5;
     size_t pre_k = 0;
     size_t k;
@@ -112,6 +132,31 @@ double PhyloHmm::computeBackLike(bool showInterRst) {
 
 // path with max log-likelihood
 double PhyloHmm::computeMaxPath() {
+    if (isTreeRate()) {
+        // tree x rate model: tree and rate class with max posterior probability
+        estepTreeRate();
+        for (int s = 0; s < nsite; s++) {
+            double* mp = marginal_prob_tr + (size_t)s * ncat * nrate;
+            int bj = 0, bc = 0;
+            double bt = -1.0, br = -1.0;
+            for (int j = 0; j < ncat; j++) {
+                double x = 0.0;
+                for (int c = 0; c < nrate; c++)
+                    x += mp[j * nrate + c];
+                if (x > bt) { bt = x; bj = j; }
+            }
+            for (int c = 0; c < nrate; c++) {
+                double x = 0.0;
+                for (int j = 0; j < ncat; j++)
+                    x += mp[j * nrate + c];
+                if (x > br) { br = x; bc = c; }
+            }
+            site_categories[s] = bj;
+            site_rate_cat[s] = bc;
+        }
+        pathLogLike = 0.0;
+        return pathLogLike;
+    }
     size_t pre_k = 0;
     size_t i,j,k,l;
     double* pre_work;
@@ -194,6 +239,11 @@ double PhyloHmm::computeMaxPath() {
 
 // optimize probabilities using EM algorithm
 double PhyloHmm::optimizeProbEM() {
+    if (isTreeRate()) {
+        estepTreeRate();
+        setProbTreeRate();
+        return computeTreeRateLike();
+    }
     size_t pre_k = 0;
     size_t k;
     size_t i,j;
@@ -279,6 +329,15 @@ double PhyloHmm::optimizeParameters(double gradient_epsilon) {
     // optimize the transition matrix
     
     double score;
+    if (isTreeRate()) {
+        // one EM step for the tree and rate transitions and the initial probabilities
+        estepTreeRate();
+        modelHmm->setTransitFromCounts(cnt_tree.data());
+        if (nrate > 1)
+            modelRate->setTransitFromCounts(cnt_rate.data());
+        setProbTreeRate();
+        return computeTreeRateLike();
+    }
     score = modelHmm->optimizeParameters(gradient_epsilon);
     if (verbose_mode >= VB_MED) {
         cout << "after optimizing the transition matrix, HMM likelihood = " << score << endl;
@@ -318,7 +377,7 @@ void PhyloHmm::showSiteCatMaxLike(ostream& out, bool show_assignment, int cat_as
     rateSites = new double[nsite];
 
     if (show_assignment) {
-        if (cat_assign_method == 0)
+        if (cat_assign_method == 0 && !isTreeRate())
             out << "The assignment of categories along sites according to the path with maximum probability." << endl;
         else
             out << "The assignment of categories along sites according to maximum posterior probability." << endl;
@@ -383,7 +442,31 @@ void PhyloHmm::showSiteCatMaxLike(ostream& out, bool show_assignment, int cat_as
         out << " " << fixed << setprecision(5) << rateSites[i];
     out << endl << endl;
 
-    if (cat_assign_method == 0) {
+    if (isTreeRate()) {
+        out << "The trees along sites are assigned by max posterior probability (summed over the rate classes)." << endl;
+        if (nrate > 1) {
+            // rate classes along the sites
+            if (cat_assign_method != 0)
+                computeMaxPath();
+            int* nr = new int[nrate];
+            memset(nr, 0, sizeof(int) * nrate);
+            out << endl << "The assignment of rate classes along sites according to maximum posterior probability." << endl;
+            out << "Sites\tRateClass" << endl;
+            int ps = 0;
+            for (i = 0; i < nsite; i++) {
+                nr[site_rate_cat[i]]++;
+                if (i == nsite - 1 || site_rate_cat[i+1] != site_rate_cat[i]) {
+                    out << "[" << ps + 1 << "," << i + 1 << "]\t" << site_rate_cat[i] + 1 << endl;
+                    ps = i + 1;
+                }
+            }
+            out << "Number of sites for each rate class:";
+            for (i = 0; i < nrate; i++)
+                out << " " << nr[i];
+            out << endl;
+            delete[] nr;
+        }
+    } else if (cat_assign_method == 0) {
         // show the max log likelihood
         out << "The path with maximum log likelihood: " << fixed << setprecision(5) << pathLogLike << endl;
     }
@@ -488,6 +571,25 @@ void PhyloHmm::computeMarginalProb(ostream* out) {
     double* b_array = bwd_array;
     double* mprob = marginal_prob;
     int i;
+
+    if (isTreeRate()) {
+        estepTreeRate();
+        if (out == nullptr)
+            return;
+        int nq = ncat * nrate;
+        *out << "# Marginal probabilities of (tree, rate class)" << endl << "Site";
+        for (int j = 0; j < ncat; j++)
+            for (int c = 0; c < nrate; c++)
+                *out << "\tT" << j+1 << "_R" << c+1;
+        *out << endl;
+        for (i = 0; i < nsite; i++) {
+            *out << i+1;
+            for (int q = 0; q < nq; q++)
+                *out << "\t" << marginal_prob_tr[(size_t)i * nq + q];
+            *out << endl;
+        }
+        return;
+    }
     
     // the backward and forward arrays are independent
     #pragma omp parallel sections num_threads(2) if (omp_get_max_threads() > 1)
@@ -617,3 +719,90 @@ void PhyloHmm::computeMarginalTransitProb() {
 }*/
 
 
+
+//--------------------------------------------
+// tree x rate model
+//--------------------------------------------
+
+// set up the tree x rate model
+void PhyloHmm::initTreeRate(int n_rate, int min_len) {
+    nrate = n_rate;
+    minlen = min_len;
+    size_t nq = (size_t)ncat * nrate;
+    prob_tr = aligned_alloc<double>(get_safe_upper_limit(nq));
+    site_lh_tr = aligned_alloc<double>(get_safe_upper_limit(nsite) * nq);
+    marginal_prob_tr = aligned_alloc<double>(get_safe_upper_limit(nsite) * nq);
+    site_rate_cat = aligned_alloc<int>(get_safe_upper_limit(nsite));
+    for (size_t q = 0; q < nq; q++)
+        prob_tr[q] = 1.0 / (double)nq;
+    cnt_tree.assign(ncat * ncat, 0.0);
+    cnt_rate.assign(nrate * nrate, 0.0);
+    if (nrate > 1) {
+        // general transition matrix of the rate classes, starting at 0.99 to stay
+        modelRate = new ModelHmmGm(nrate);
+        modelRate->useMinStran = false;
+        modelRate->initialize_transitLog();
+        modelRate->setPhyloHmm(this);
+        DoubleVector init(nrate * nrate, 0.01 / (nrate - 1));
+        for (int c = 0; c < nrate; c++)
+            init[c * nrate + c] = 0.99;
+        modelRate->setTransitFromCounts(init.data());
+    }
+}
+
+// transition probabilities of the trees and the rate classes
+void PhyloHmm::getTransitTreeRate(DoubleVector& A, DoubleVector& B) {
+    double* la = modelHmm->getTransitLog(0);
+    A.resize(ncat * ncat);
+    for (int i = 0; i < ncat * ncat; i++)
+        A[i] = exp(la[i]);
+    B.assign(1, 1.0);
+    if (nrate > 1) {
+        double* lb = modelRate->getTransitLog(0);
+        B.resize(nrate * nrate);
+        for (int i = 0; i < nrate * nrate; i++)
+            B[i] = exp(lb[i]);
+    }
+}
+
+// log-likelihood of the tree x rate model
+double PhyloHmm::computeTreeRateLike() {
+    DoubleVector A, B;
+    getTransitTreeRate(A, B);
+    return hmmTrLike(nsite, ncat, nrate, minlen, site_lh_tr, A.data(), B.data(), prob_tr);
+}
+
+// E-step of the tree x rate model
+double PhyloHmm::estepTreeRate() {
+    DoubleVector A, B;
+    getTransitTreeRate(A, B);
+    double ll = hmmTrEstep(nsite, ncat, nrate, minlen, site_lh_tr, A.data(), B.data(), prob_tr,
+                           marginal_prob_tr, cnt_tree.data(), cnt_rate.data());
+    // marginal probabilities of the trees
+    for (size_t s = 0; s < (size_t)nsite; s++)
+        for (int j = 0; j < ncat; j++) {
+            double x = 0.0;
+            for (int c = 0; c < nrate; c++)
+                x += marginal_prob_tr[(s * ncat + j) * nrate + c];
+            marginal_prob[s * ncat + j] = x;
+        }
+    return ll;
+}
+
+// initial probabilities from the marginal probabilities of the first site
+void PhyloHmm::setProbTreeRate() {
+    int nq = ncat * nrate;
+    double sum = 0.0;
+    for (int q = 0; q < nq; q++) {
+        prob_tr[q] = max(marginal_prob_tr[q], MIN_PROB);
+        sum += prob_tr[q];
+    }
+    for (int q = 0; q < nq; q++)
+        prob_tr[q] /= sum;
+    for (int j = 0; j < ncat; j++) {
+        prob[j] = 0.0;
+        for (int c = 0; c < nrate; c++)
+            prob[j] += prob_tr[j * nrate + c];
+    }
+    computeLogProb();
+}

@@ -21,6 +21,9 @@ struct HmmParamSnapshot {
     DoubleVector prob_arr;         // HMM category probabilities
     DoubleVector tran_par;         // HMM transition model parameters
     double brlen_scale;            // scaling of the branch lengths by the linked RHAS model
+    DoubleVector prob_tr_arr;      // tree x rate: initial probabilities
+    DoubleVector rate_tran_par;    // tree x rate: rate transition parameters
+    DoubleVector rate_scale;       // tree x rate: rate scales
 };
 
 class IQTreeMixHmm : public IQTreeMix, public PhyloHmm {
@@ -41,6 +44,18 @@ public:
 
     // the log-likelihood of the trees weighted by the fixed posterior probabilities (ptn_freq)
     double computeWeightedLikelihood();
+
+    // tree x rate model: scales of the rate classes and their shares
+    DoubleVector rate_scale, rate_share;
+
+    // tree x rate: rate class under optimization (-1: all)
+    int optimRate;
+
+    // tree x rate model: optimize the scales of the rate classes
+    double optimizeRateScales(double gradient_epsilon);
+
+    // tree x rate model: report the rate classes
+    void reportTreeRate(ostream& out);
     
     /**
      default constructor
@@ -159,6 +174,16 @@ private:
     
     // compute the log-likelihoods for a single tree t
     void computeLogLikelihoodSingleTree(int t);
+
+    // tree x rate: pattern log-likelihoods and weights
+    double* ptn_lh_tr;
+    double* ptn_w_tr;
+
+    // tree x rate: log-likelihood of tree t with branches scaled by rate class c
+    double computeTreeRateLh(int t, int c, double* ptn_lh);
+
+    // tree x rate: site log-likelihoods
+    void computeSiteLhTreeRate(int updateTree);
 
     // get the branch lengths of all trees to the variable allbranchlens
     void getAllBranchLengths();

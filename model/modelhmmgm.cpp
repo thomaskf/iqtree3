@@ -115,9 +115,32 @@ double ModelHmmGm::optimizeParametersByEM() {
         transit[i] = transit[i] / (double) dim;
     }
     computeNormalizedTransits();
-    // the bound is on the conditional stay probability, hence after normalization
+    clampStay();
+    computeLogTransits();
+    return phylo_hmm->computeBackLike();
+}
+
+// M-step from the expected transition counts
+void ModelHmmGm::setTransitFromCounts(const double* counts) {
+    memcpy(transit, counts, sizeof(double) * sq_ncat);
+    // a category never visited keeps its previous row
+    for (int i = 0; i < ncat; i++) {
+        double sum = 0.0;
+        for (int j = 0; j < ncat; j++)
+            sum += transit[i * ncat + j];
+        if (!(sum > 0.0))
+            memcpy(transit + i * ncat, transit_normalize + i * ncat, sizeof(double) * ncat);
+    }
+    computeNormalizedTransits();
+    clampStay();
+    computeLogTransits();
+}
+
+// the bound is on the conditional stay probability, hence after normalization
+void ModelHmmGm::clampStay() {
+    int i, j;
     double lo = MIN_TRAN_PROB;
-    if (Params::getInstance().HMM_min_stran > lo)
+    if (useMinStran && Params::getInstance().HMM_min_stran > lo)
         lo = Params::getInstance().HMM_min_stran;
     for (i=0; i<ncat; i++) {
         double* row = transit_normalize + i * ncat;
@@ -129,8 +152,6 @@ double ModelHmmGm::optimizeParametersByEM() {
             row[j] = (rest > 0.0) ? row[j] * (1.0 - p) / rest : (1.0 - p) / (double) (ncat - 1);
         row[i] = p;
     }
-    computeLogTransits();
-    return phylo_hmm->computeBackLike();
 }
 
 /**

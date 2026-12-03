@@ -56,6 +56,8 @@ parstree.h
 discordance.cpp
 phylohmm.cpp
 phylohmm.h
+hmmtreerate.cpp
+hmmtreerate.h
 )
 
 target_link_libraries(tree pll model alignment)
