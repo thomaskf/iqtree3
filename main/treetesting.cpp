@@ -89,6 +89,19 @@ void printHMMResult(string prefix, string ext, PhyloTree *tree, int cat_assign_m
 
 void printMarginalProb(const char* filename, PhyloTree *tree) {
     // For HMM model, to show the assignment of the categories along sites with max likelihood
+    if (tree->isSuperTree()) {
+        // one file per partition: <prefix>.<partition>.mprob
+        PhyloSuperHmm* superhmm = dynamic_cast<PhyloSuperHmm*>(tree);
+        string prefix = Params::getInstance().out_prefix;
+        for (PhyloTree* t : *superhmm) {
+            string name = t->aln->name;
+            replace_if(name.begin(), name.end(), [](char c) { return c == '/' || c == '\\' || c == ':'; }, '_'); // no path in file name
+            string f = prefix + "." + name + ".mprob";
+            ((IQTreeMixHmm*)t)->printMarginalProb(f.c_str());
+        }
+        cout << "Marginal probabilities printed to " << prefix << ".*.mprob" << endl;
+        return;
+    }
     IQTreeMixHmm* iqtreehmm = dynamic_cast<IQTreeMixHmm*>(tree);
     iqtreehmm->printMarginalProb(filename);
     cout << "Marginal probabilities printed to " << filename << endl;

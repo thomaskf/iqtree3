@@ -97,6 +97,9 @@ double ModelHmmGm::optimizeParametersByEM() {
     int sq_ncat = ncat * ncat;
     int dim = phylo_hmm->nsite-1;
     int i,j,k;
+    // one site: no transition, keep the matrix
+    if (dim < 1)
+        return phylo_hmm->computeBackLike();
     
     // compute the expected value of transition probability between the same categories
     phylo_hmm->computeMarginalTransitProb();

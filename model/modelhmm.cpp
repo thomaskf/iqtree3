@@ -101,7 +101,8 @@ double ModelHmm::optimizeParametersByEM() {
             sum += phylo_hmm->marginal_tran[k];
         optx = optx / sum;
     } else {
-        optx = optx / (double)(phylo_hmm->nsite-1);
+        // one site: no transition, keep the value
+        optx = (phylo_hmm->nsite > 1) ? optx / (double)(phylo_hmm->nsite-1) : tranSameCat;
     }
     if (optx < MIN_TRAN_PROB)
         optx = MIN_TRAN_PROB;

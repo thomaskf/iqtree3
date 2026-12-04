@@ -1314,7 +1314,7 @@ void printOutfilesInfo(Params &params, IQTree &tree) {
                 << endl;
 
     if (params.print_marginal_prob && params.optimize_params_use_hmm)
-        cout << "  Marginal probability:          " << params.out_prefix << ".mprob" << endl;
+        cout << "  Marginal probability:          " << params.out_prefix << (params.partition_file ? ".*.mprob" : ".mprob") << endl;
 
     if (params.print_ancestral_sequence) {
         cout << "  Ancestral state:               " << params.out_prefix << ".state" << endl;

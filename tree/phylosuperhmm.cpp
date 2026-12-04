@@ -256,7 +256,9 @@ void PhyloSuperHmm::printResults(string prefix, string ext, int cat_assign_metho
     int k;
     memset(numSiteCatTot, 0, sizeof(int)*ntree);
     for (iterator it = begin(); it != end(); it++) {
-        string filename = prefix + "." + (*it)->aln->name + ext;
+        string name = (*it)->aln->name;
+        replace_if(name.begin(), name.end(), [](char c) { return c == '/' || c == '\\' || c == ':'; }, '_'); // no path in file name
+        string filename = prefix + "." + name + ext;
         ((IQTreeMixHmm*)(*it))->printResults(filename.c_str(), cat_assign_method, numSiteCat);
         for (k = 0; k < ntree; k++)
             numSiteCatTot[k] += numSiteCat[k];
