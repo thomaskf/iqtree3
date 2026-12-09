@@ -13,6 +13,7 @@ matree.h
 memslot.cpp memslot.h
 mexttree.cpp
 mexttree.h
+branchmodeltags.cpp
 mtree.cpp
 mtree.h
 mtreeset.cpp

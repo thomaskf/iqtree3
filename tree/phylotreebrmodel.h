@@ -92,6 +92,12 @@ public:
     string buildBranchModelConstraintNewick();
 
     void applyConstraintGrouping(MTree &constraint);
+
+    // zero every branchmodel_id so a constraint applies to a clean slate
+    void resetBranchModelIds(Node *node = NULL, Node *dad = NULL);
+
+    // IQTREE_DUMP_BRANCH_IDS=1 / -v: print every edge's branchmodel_id
+    void dumpBranchModelIds(const char *where);
     
         /**
      model factories

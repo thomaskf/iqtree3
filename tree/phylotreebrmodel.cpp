@@ -592,6 +592,15 @@ static void applyConstraintWalkV2(PhyloTreeBranchModel *pst,
     }
 }
 
+void PhyloTreeBranchModel::resetBranchModelIds(Node *node, Node *dad) {
+    if (node == NULL) node = root;
+    FOR_NEIGHBOR_IT(node, dad, it) {
+        (*it)->branchmodel_id = 0;
+        (*it)->node->findNeighbor(node)->branchmodel_id = 0;
+        resetBranchModelIds((*it)->node, node);
+    }
+}
+
 void PhyloTreeBranchModel::applyConstraintGrouping(MTree &ct) {
     if (ct.leafNum == 0) return;
     if (!root || root->neighbors.empty()) return;
@@ -609,6 +618,11 @@ void PhyloTreeBranchModel::applyConstraintGrouping(MTree &ct) {
         return;
     }
     if (!input_rooted.root || input_rooted.root->neighbors.empty()) return;
+
+    // The constraint must not depend on ids already on the search tree:
+    // assignBranchModelid only fills edges still at 0, and copyTree can now
+    // carry ids in. Clear them first so the result is the constraint alone.
+    resetBranchModelIds(root, NULL);
 
     Node *ct_top = input_rooted.root->neighbors[0]->node;
     applyConstraintWalkV2(this, ct_top, input_rooted.root, root);
@@ -628,28 +642,34 @@ void PhyloTreeBranchModel::applyConstraintGrouping(MTree &ct) {
     tip_partial_lh_computed = 0;
     clearAllPartialLH();
 
-    if (verbose_mode >= VB_MED || getenv("IQTREE_DUMP_BRANCH_IDS") != NULL) {
-        std::map<int,int> id_counts;
-        std::vector<std::pair<Node*,Node*> > stack;
-        stack.push_back(std::make_pair(root->neighbors[0]->node, root));
-        cout << "[applyConstraintGrouping] branchmodel_id dump:" << endl;
-        while (!stack.empty()) {
-            std::pair<Node*,Node*> cur = stack.back(); stack.pop_back();
-            Node *u = cur.first;
-            Node *dad = cur.second;
-            FOR_NEIGHBOR_IT(u, dad, it) {
-                int id = (*it)->branchmodel_id;
-                id_counts[id]++;
-                cout << "  edge " << u->id << "->" << (*it)->node->id
-                     << "  (parent_name=" << u->name << ", child_name=" << (*it)->node->name << ")"
-                     << "  brmodel_id=" << id << endl;
-                stack.push_back(std::make_pair((*it)->node, u));
-            }
+    dumpBranchModelIds("applyConstraintGrouping");
+}
+
+void PhyloTreeBranchModel::dumpBranchModelIds(const char *where) {
+    if (verbose_mode < VB_MED && getenv("IQTREE_DUMP_BRANCH_IDS") == NULL)
+        return;
+    if (!root || root->neighbors.empty())
+        return;
+    std::map<int,int> id_counts;
+    std::vector<std::pair<Node*,Node*> > stack;
+    stack.push_back(std::make_pair(root->neighbors[0]->node, root));
+    cout << "[" << where << "] branchmodel_id dump:" << endl;
+    while (!stack.empty()) {
+        std::pair<Node*,Node*> cur = stack.back(); stack.pop_back();
+        Node *u = cur.first;
+        Node *dad = cur.second;
+        FOR_NEIGHBOR_IT(u, dad, it) {
+            int id = (*it)->branchmodel_id;
+            id_counts[id]++;
+            cout << "  edge " << u->id << "->" << (*it)->node->id
+                 << "  (parent_name=" << u->name << ", child_name=" << (*it)->node->name << ")"
+                 << "  brmodel_id=" << id << endl;
+            stack.push_back(std::make_pair((*it)->node, u));
         }
-        cout << "[applyConstraintGrouping] counts per id:";
-        for (auto &p : id_counts) cout << "  id=" << p.first << ":" << p.second;
-        cout << endl;
     }
+    cout << "[" << where << "] counts per id:";
+    for (auto &p : id_counts) cout << "  id=" << p.first << ":" << p.second;
+    cout << endl;
 }
 
 // Collect every branchmodel_id appearing on edges going DOWN from `node` (away from `dad`).
