@@ -1158,7 +1158,10 @@ void reportTree(ofstream &out, Params &params, PhyloTree &tree, double tree_lh, 
         out << " (measured in mutations and frequency shifts)";
     out << endl << endl;
 
-    tree.printTree(out, WT_BR_LEN | WT_BR_LEN_FIXED_WIDTH | WT_SORT_TAXA);
+    int newick_flags = WT_BR_LEN | WT_BR_LEN_FIXED_WIDTH | WT_SORT_TAXA;
+    if (tree.isBranchModel())
+        newick_flags |= WT_BR_ATTR;   // tags from branchmodel_id, not attributes
+    tree.printTree(out, newick_flags);
     out << endl << endl;
 
   if (tree.aln->seq_type == SEQ_POMO) {
@@ -1168,7 +1171,7 @@ void reportTree(ofstream &out, Params &params, PhyloTree &tree, double tree_lh, 
     double len_scale_old = tree.len_scale;
     int N = tree.aln->virtual_pop_size;
     tree.len_scale = 1.0/(N*N);
-    tree.printTree(out, WT_BR_SCALE | WT_BR_LEN | WT_BR_LEN_FIXED_WIDTH | WT_SORT_TAXA);
+    tree.printTree(out, newick_flags | WT_BR_SCALE);
     tree.len_scale = len_scale_old;
     out << endl << endl;
     }

@@ -564,7 +564,7 @@ static void applyConstraintWalkV2(PhyloTreeBranchModel *pst,
                                   Node *st_root) {
     FOR_NEIGHBOR_IT(ct_node, ct_dad, ct_nei) {
         Node *ct_child = (*ct_nei)->node;
-        if (ct_child->isLeaf()) continue;
+        if (ct_child->isLeaf() && ct_child->name == ROOT_NAME) continue;
         applyConstraintWalkV2(pst, ct_child, ct_node, st_root);
     }
     if (ct_dad == NULL) return;
@@ -652,7 +652,7 @@ void PhyloTreeBranchModel::dumpBranchModelIds(const char *where) {
         return;
     std::map<int,int> id_counts;
     std::vector<std::pair<Node*,Node*> > stack;
-    stack.push_back(std::make_pair(root->neighbors[0]->node, root));
+    stack.push_back(std::make_pair(root, (Node*)NULL));
     cout << "[" << where << "] branchmodel_id dump:" << endl;
     while (!stack.empty()) {
         std::pair<Node*,Node*> cur = stack.back(); stack.pop_back();

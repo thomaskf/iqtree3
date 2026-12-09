@@ -419,8 +419,9 @@ void MTree::printNexus(string ofile, int brtype, string nexus_comment)
 
 void MTree::printTree(ostream &out, int brtype) {
     if (brtype & WT_BR_ATTR) {
+        // dad=nullptr: also plan the edge back to root, which is printed too
         if (root && !root->neighbors.empty())
-            planBranchModelTags(root->neighbors[0]->node, root);
+            planBranchModelTags(root->neighbors[0]->node, nullptr);
         else if (root)
             planBranchModelTags(root, nullptr);
     }
