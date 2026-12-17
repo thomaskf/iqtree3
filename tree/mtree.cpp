@@ -542,7 +542,8 @@ int MTree::printTree(ostream &out, int brtype, Node *node, Node *dad)
 //                out << ":" << fixed << len;
 //            else
 //                out << ":" << len;
-        }
+        } else if (brtype & WT_BR_ATTR)
+            printBranchModelTag(out, node->neighbors[0]);
         if (!(brtype & WT_BR_ATTR))
             printBranchModelinfo(out, node->neighbors[0]); // print out the branch model ID information
     } else {
