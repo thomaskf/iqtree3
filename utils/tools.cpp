@@ -5553,8 +5553,8 @@ void parseArg(int argc, char *argv[], Params &params) {
     }
     if (params.HMM_min_len > 1 && !params.optimize_params_use_hmm)
         outError("-hmm_min_len needs the HMM-MAST model (-hmmster with a +T model)");
-    if (params.print_site_lh_hmm && (!params.optimize_params_use_hmm || params.partition_file || params.HMM_min_len > 1))
-        outError("-wslhmm needs the HMM-MAST model (-hmmster with a +T model) without partitions or -hmm_min_len");
+    if (params.print_site_lh_hmm && (!params.optimize_params_use_hmm || params.partition_file))
+        outError("-wslhmm needs the HMM-MAST model (-hmmster with a +T model) without partitions");
 
 //    if (params.do_au_test)
 //        outError("The AU test is temporarily disabled due to numerical issue when bp-RELL=0");

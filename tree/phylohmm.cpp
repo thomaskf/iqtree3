@@ -502,13 +502,30 @@ double PhyloHmm::computeFwdLikeArray() {
     }
 }*/
 
+static inline double logAdd(double a, double b);
+
 void PhyloHmm::printSiteLhHmm(ostream& out) {
-    computeFwdLikeArray();
+    if (minlen > 1)
+        computeMinLen(0);
+    else
+        computeFwdLikeArray();
     double pre_F = 0.0;
     out << "Site\tc\tF" << endl;
     for (int i = 0; i < nsite; i++) {
-        // site_like_cat is stored in reverse site order
-        double F = logDotProd(fwd_array + i * ncat, site_like_cat + (nsite - 1 - i) * ncat, ncat);
+        double F;
+        if (minlen > 1) {
+            // free states + blocks entered at i-L+2..i, still forced
+            double* C = ml_cum.data();
+            F = -INFINITY;
+            for (int j = 0; j < ncat; j++) {
+                F = logAdd(F, fwd_array[(size_t)i * ncat + j]);
+                for (int s = max(1, i - minlen + 2); s <= i; s++)
+                    F = logAdd(F, site_like_cat_fwd[(size_t)s * ncat + j] + C[(size_t)(i + 1) * ncat + j] - C[(size_t)s * ncat + j]);
+            }
+        } else {
+            // site_like_cat is stored in reverse site order
+            F = logDotProd(fwd_array + i * ncat, site_like_cat + (nsite - 1 - i) * ncat, ncat);
+        }
         out << i + 1 << "\t" << setprecision(10) << F - pre_F << "\t" << F << endl;
         pre_F = F;
     }
