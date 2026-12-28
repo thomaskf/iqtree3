@@ -2734,6 +2734,11 @@ void printMiscInfo(Params &params, IQTree &iqtree, double *pattern_lh) {
             mp_file += ".mprob";
             printMarginalProb(mp_file.c_str(), &iqtree);
         }
+        if (params.print_site_lh_hmm) {
+            string f = (string)params.out_prefix + ".hmm.sitelh";
+            ((IQTreeMixHmm*)&iqtree)->printSiteLhHmm(f.c_str());
+            cout << "HMM site log-likelihoods printed to " << f << endl;
+        }
     }
     
     if (params.print_partition_lh && !iqtree.isSuperTree()) {

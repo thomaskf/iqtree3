@@ -775,6 +775,13 @@ void IQTreeMixHmm::printMarginalProb(const char *filename) {
 }
 
 
+void IQTreeMixHmm::printSiteLhHmm(const char *filename) {
+    ofstream out(filename);
+    computeLogLikelihoodSiteTree();
+    PhyloHmm::printSiteLhHmm(out);
+    out.close();
+}
+
 // print out the HMM estimated parameters
 void IQTreeMixHmm::showParameters(ostream& out) {
     size_t i, j;

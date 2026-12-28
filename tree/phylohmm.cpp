@@ -502,6 +502,18 @@ double PhyloHmm::computeFwdLikeArray() {
     }
 }*/
 
+void PhyloHmm::printSiteLhHmm(ostream& out) {
+    computeFwdLikeArray();
+    double pre_F = 0.0;
+    out << "Site\tc\tF" << endl;
+    for (int i = 0; i < nsite; i++) {
+        // site_like_cat is stored in reverse site order
+        double F = logDotProd(fwd_array + i * ncat, site_like_cat + (nsite - 1 - i) * ncat, ncat);
+        out << i + 1 << "\t" << setprecision(10) << F - pre_F << "\t" << F << endl;
+        pre_F = F;
+    }
+}
+
 // compute the marginal probabilities for each site
 void PhyloHmm::computeMarginalProb(ostream* out) {
     double score;

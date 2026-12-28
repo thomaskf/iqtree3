@@ -3714,6 +3714,10 @@ void parseArg(int argc, char *argv[], Params &params) {
                 params.print_marginal_prob = true;
                 continue;
             }
+            if (strcmp(argv[cnt], "-wslhmm") == 0) {
+                params.print_site_lh_hmm = true;
+                continue;
+            }
 
 			if (strcmp(argv[cnt], "-wslg") == 0 || strcmp(argv[cnt], "-wslr") == 0) {
 				params.print_site_lh = WSL_RATECAT;
@@ -5549,6 +5553,8 @@ void parseArg(int argc, char *argv[], Params &params) {
     }
     if (params.HMM_min_len > 1 && !params.optimize_params_use_hmm)
         outError("-hmm_min_len needs the HMM-MAST model (-hmmster with a +T model)");
+    if (params.print_site_lh_hmm && (!params.optimize_params_use_hmm || params.partition_file || params.HMM_min_len > 1))
+        outError("-wslhmm needs the HMM-MAST model (-hmmster with a +T model) without partitions or -hmm_min_len");
 
 //    if (params.do_au_test)
 //        outError("The AU test is temporarily disabled due to numerical issue when bp-RELL=0");
@@ -7340,6 +7346,7 @@ void Params::setDefault() {
     print_site_lh = WSL_NONE;
     print_partition_lh = false;
     print_marginal_prob = false;
+    print_site_lh_hmm = false;
     print_site_prob = WSL_NONE;
     print_site_state_freq = WSF_NONE;
     print_site_rate = 0;

@@ -2039,6 +2039,9 @@ public:
     /** TRUE to print the marginal probability for HMM model, default: FALSE */
     bool print_marginal_prob;
 
+    /** TRUE to print the HMM log-likelihood of each site, default: FALSE */
+    bool print_site_lh_hmm;
+
     /**
         control printing posterior probability of each site belonging to a rate/mixture categories
         same meaning as print_site_lh, but results are printed to .siteprob file

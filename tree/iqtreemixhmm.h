@@ -123,6 +123,9 @@ public:
     // print out the marginal probabilities to a file
     void printMarginalProb(const char *filename);
 
+    // print the HMM log-likelihood of each site
+    void printSiteLhHmm(const char *filename);
+
     // show the values of the parameters
     void showParameters(ostream& out);
     
