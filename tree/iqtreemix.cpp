@@ -68,6 +68,12 @@ int getTreeMixNum(Params& params) {
     if (n == 1) {
         outError("The number after +T has to be greater than 1");
     }
+    // tree search without -te: the number of trees comes from +T<k>
+    if (!params.user_file) {
+        if (n < 2)
+            outError("Use +T<k> to give the number of trees, or -te <tree file>");
+        return n;
+    }
     // check how many trees inside the user input file
     int k = checkCharInFile(params.user_file, ';');
     if (k <= 1) {
@@ -126,7 +132,7 @@ IQTreeMix::IQTreeMix(Params &params, Alignment *aln) : IQTree(aln) {
             cout << "The minimum value for Gamma shape is changed to " << MIN_GAMMA_SHAPE_TREEMIX << endl;
         params.min_gamma_shape = MIN_GAMMA_SHAPE_TREEMIX;
     }
-    if (params.user_file == nullptr) {
+    if (params.user_file == nullptr && !params.HMM_tree_search) {
         outError("To use tree-mixture model, use an option: -te <newick file with multiple trees>");
     }
 
@@ -1902,7 +1908,24 @@ void IQTreeMix::computeInitialTree(LikelihoodKernel kernel, istream* in) {
     if (size() == 0)
         outError("No tree is inputted for the tree-mixture model");
     
-    if (!in) {
+    if (!in && !params->user_file && params->HMM_tree_search) {
+        // starting trees: random-order parsimony trees with distinct topologies
+        if (aln->ordered_pattern.empty())
+            aln->orderPatternByNumChars(PAT_VARIANT);
+        for (i=0; i<size(); i++) {
+            at(i)->setParsimonyKernel(kernel);
+            for (int tries = 0; tries < 100; tries++) {
+                at(i)->computeParsimonyTree(params->out_prefix, aln, randstream);
+                bool dup = false;
+                for (size_t j=0; j<i; j++)
+                    if (at(j)->getTopologyString(false) == at(i)->getTopologyString(false))
+                        dup = true;
+                if (!dup)
+                    break;
+            }
+        }
+        cout << "Starting trees: " << size() << " random-order parsimony trees" << endl;
+    } else if (!in) {
         if (params->user_file == NULL) {
             outError("Tree file has to be inputed (using the option -te) for tree-mixture model");
         }

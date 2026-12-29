@@ -1883,6 +1883,12 @@ public:
     /** minimum run length of the trees in the HMM */
     int HMM_min_len;
 
+    /** search the topologies of the HMM trees by EM (-te trees are the starting trees) */
+    bool HMM_tree_search;
+
+    /** number of unsuccessful perturbations to stop the HMM tree search */
+    int HMM_search_stop;
+
     /** optimization methods: hmm / hmm2mast / mast2hmm / mast */
     string treemix_optimize_methods;
 

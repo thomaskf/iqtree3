@@ -105,6 +105,23 @@ public:
     // Optimize parameters according to the HMM model
     string optimizeModelParamHMM(bool printInfo, double logl_epsilon);
 
+    // EM search of the topologies: NNIs on each tree with the posteriors as site weights,
+    // then perturbations until HMM_search_stop unsuccessful ones
+    void searchTreesEM(bool printInfo, double logl_epsilon);
+
+    // EM iterations from the current trees, return the HMM log-likelihood
+    double emTopology(bool printInfo, double logl_epsilon);
+
+    void saveTrees(vector<string>& trees);
+    void restoreTrees(vector<string>& trees);
+    void refitHMM(double logl_epsilon);
+
+    // whether tree j has the same topology as another tree
+    bool isDupTopology(int j);
+
+    // whether searchTreesEM has been done
+    bool treeSearched = false;
+
     virtual void setNumThreads(int num_threads) override;
     
     /**

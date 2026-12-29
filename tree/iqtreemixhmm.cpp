@@ -390,6 +390,11 @@ string IQTreeMixHmm::optimizeModelParameters(bool printInfo, double logl_epsilon
     if (params->treemix_optimize_methods == "hmm") {
         objFun = 0;
         ans = optimizeModelParamHMM(printInfo, logl_epsilon);
+        if (params->HMM_tree_search && !treeSearched) {
+            treeSearched = true;
+            searchTreesEM(printInfo, logl_epsilon);
+            ans = getTreeString();
+        }
     }
     
     else if (params->treemix_optimize_methods == "hmm2mast") {
@@ -575,6 +580,153 @@ string IQTreeMixHmm::optimizeModelParamHMM(bool printInfo, double logl_epsilon) 
     stop_rule.setCurIt(step);
 
     return getTreeString();
+}
+
+void IQTreeMixHmm::saveTrees(vector<string>& trees) {
+    trees.resize(ntree);
+    for (size_t j = 0; j < ntree; j++)
+        trees[j] = at(j)->getTreeString();
+}
+
+void IQTreeMixHmm::restoreTrees(vector<string>& trees) {
+    for (size_t j = 0; j < ntree; j++) {
+        at(j)->readTreeString(trees[j]);
+        at(j)->initializeAllPartialLh();
+    }
+    computeBranchID();
+}
+
+// refit all parameters after the topologies changed
+void IQTreeMixHmm::refitHMM(double logl_epsilon) {
+    computeBranchID();
+    bool no_avg = params->HMM_no_avg_brlen;
+    params->HMM_no_avg_brlen = true;
+    optimizeModelParamHMM(false, logl_epsilon);
+    params->HMM_no_avg_brlen = no_avg;
+}
+
+bool IQTreeMixHmm::isDupTopology(int j) {
+    string s = at(j)->getTopologyString(false);
+    for (size_t i = 0; i < ntree; i++)
+        if (i != j && at(i)->getTopologyString(false) == s)
+            return true;
+    return false;
+}
+
+double IQTreeMixHmm::emTopology(bool printInfo, double logl_epsilon) {
+    double score = backLogLike;
+    HmmParamSnapshot snapshot;
+    for (int iter = 1; iter <= 100; iter++) {
+        vector<string> old_trees, topo(ntree);
+        saveTrees(old_trees);
+        for (size_t j = 0; j < ntree; j++)
+            topo[j] = at(j)->getTopologyString(false);
+        saveHmmParams(snapshot);
+
+        // E-step: posteriors as pattern weights of each tree
+        objFun = 0;
+        computeFreqArray(nullptr, true);
+        if (isLinkSiteRate)
+            storeTree0RHAS();
+
+        // M-step: NNIs on each tree, keeping the topologies distinct
+        int nchanged = 0;
+        for (size_t j = 0; j < ntree; j++) {
+            IQTree* t = at(j);
+            PhyloTree* ptree = t->getRate()->getTree();
+            t->getRate()->setTree(t);
+            if (isLinkSiteRate)
+                copyRHASfrTree0(j);
+            t->initializeAllPartialLh();
+            t->clearAllPartialLH();
+            t->setCurScore(t->computeLikelihood());
+            t->optimizeNNI(false);
+            string s = t->getTopologyString(false);
+            if (isDupTopology(j)) {
+                // same topology as another tree: undo
+                t->readTreeString(old_trees[j]);
+                t->initializeAllPartialLh();
+            } else if (s != topo[j]) {
+                nchanged++;
+            }
+            t->clearAllPartialLH();
+            t->getRate()->setTree(ptree);
+        }
+        if (nchanged == 0) {
+            objFun = 0;
+            backLogLike = computeLikelihood();  // NNI changed branch lengths
+            break;
+        }
+
+        refitHMM(logl_epsilon);
+        if (verbose_mode >= VB_MED)
+            cout << "EM iteration " << iter << ": " << nchanged << " tree(s) changed, HMM log-likelihood: " << backLogLike << endl;
+        if (backLogLike < score + logl_epsilon) {
+            if (backLogLike < score) {
+                // worse: go back to the previous trees
+                // branch lengths come from the tree strings (node IDs change)
+                restoreHmmParams(snapshot);
+                restoreTrees(old_trees);
+                objFun = 0;
+                backLogLike = computeLikelihood();
+            }
+            break;
+        }
+        score = backLogLike;
+    }
+    return backLogLike;
+}
+
+void IQTreeMixHmm::searchTreesEM(bool printInfo, double logl_epsilon) {
+    cout << "EM search of the tree topologies, initial HMM log-likelihood: " << backLogLike << endl;
+    double best = emTopology(printInfo, logl_epsilon);
+    cout << "EM search, HMM log-likelihood: " << best << endl;
+
+    // perturbation: a tree is replaced by a copy of a random tree with random NNIs
+    vector<string> best_trees;
+    HmmParamSnapshot best_params;
+    int fails = 0, round = 0;
+    while (fails < params->HMM_search_stop) {
+        round++;
+        saveTrees(best_trees);
+        saveHmmParams(best_params);
+        int j = random_int(ntree);
+        string donor = at(random_int(ntree))->getTreeString();
+        for (int tries = 0; tries < 10; tries++) {
+            at(j)->readTreeString(donor);
+            at(j)->initializeAllPartialLh();
+            at(j)->doRandomNNIs();
+            if (!isDupTopology(j))
+                break;
+        }
+        if (isDupTopology(j)) {
+            restoreTrees(best_trees);
+            fails++;
+            continue;
+        }
+        refitHMM(logl_epsilon);
+        double score = emTopology(printInfo, logl_epsilon);
+        if (score > best + logl_epsilon) {
+            best = score;
+            fails = 0;
+            cout << "Perturbation " << round << " (tree " << j+1 << "): better HMM log-likelihood " << best << endl;
+        } else {
+            restoreHmmParams(best_params);
+            restoreTrees(best_trees);
+            objFun = 0;
+            backLogLike = computeLikelihood();
+            if (fabs(backLogLike - best) > 0.1)
+                cout << "WARNING: restored HMM log-likelihood " << backLogLike << " differs from " << best << endl;
+            fails++;
+        }
+    }
+
+    // back to the tree mixture score, as at the end of optimizeModelParamHMM
+    if (!isTreeWeightFixed)
+        setWeightToMarginalProb();
+    objFun = 1;
+    setCurScore(computeLikelihood());
+    cout << "EM search done after " << round << " perturbations, HMM log-likelihood: " << backLogLike << endl;
 }
 
 // Optimize the MAST model starting from the current parameter values

@@ -3361,6 +3361,20 @@ void parseArg(int argc, char *argv[], Params &params) {
                     throw "Wrong minimum run length for -hmm_min_len";
                 continue;
             }
+            if (strcmp(argv[cnt], "-hmm_search") == 0) {
+                params.HMM_tree_search = true;
+                // the trees are searched by HMM-MAST, not by the usual tree search
+                params.min_iterations = 0;
+                params.stop_condition = SC_FIXED_ITERATION;
+                continue;
+            }
+            if (strcmp(argv[cnt], "-hmm_search_stop") == 0) {
+                cnt++;
+                if (cnt >= argc)
+                    throw "Use -hmm_search_stop <number of unsuccessful perturbations>";
+                params.HMM_search_stop = convert_int(argv[cnt]);
+                continue;
+            }
             if (strcmp(argv[cnt], "-hmm_no_avg_brlen") == 0) {
                 params.HMM_no_avg_brlen = true;
                 continue;
@@ -5555,6 +5569,8 @@ void parseArg(int argc, char *argv[], Params &params) {
         outError("-hmm_min_len needs the HMM-MAST model (-hmmster with a +T model)");
     if (params.print_site_lh_hmm && (!params.optimize_params_use_hmm || params.partition_file))
         outError("-wslhmm needs the HMM-MAST model (-hmmster with a +T model) without partitions");
+    if (params.HMM_tree_search && (!params.optimize_params_use_hmm || params.partition_file))
+        outError("-hmm_search needs the HMM-MAST model (-hmmster with a +T model) without partitions");
 
 //    if (params.do_au_test)
 //        outError("The AU test is temporarily disabled due to numerical issue when bp-RELL=0");
@@ -7311,6 +7327,8 @@ void Params::setDefault() {
     HMM_no_avg_brlen = false;
     HMM_min_stran = 0.0;
     HMM_min_len = 1;
+    HMM_tree_search = false;
+    HMM_search_stop = 20;
     treemix_optimize_methods = "mast"; // default is MAST
 
     fixed_branch_length = BRLEN_OPTIMIZE;
