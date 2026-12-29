@@ -480,7 +480,7 @@ string IQTreeMixHmm::optimizeModelParamHMM(bool printInfo, double logl_epsilon) 
     int step_base = 0;
     // phase 1: fast steps with fixed posteriors; phase 2: steps on the HMM likelihood
     // (under -q/-p, phase 2 is skipped as the outer loop repeats the steps)
-    for (int phase = 0; phase < (isBrlenLinked ? 1 : 2); phase++) {
+    for (int phase = 0; phase < (isBrlenLinked ? 1 : params->HMM_param_phases); phase++) {
     useWeightedSteps = (phase == 0);
     prev_score = score;
 

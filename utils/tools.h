@@ -1889,6 +1889,9 @@ public:
     /** number of unsuccessful perturbations to stop the HMM tree search */
     int HMM_search_stop;
 
+    /** phases of the HMM parameter fit: 1 (Q_w only) or 2 (Q_w, then lnL) */
+    int HMM_param_phases;
+
     /** optimization methods: hmm / hmm2mast / mast2hmm / mast */
     string treemix_optimize_methods;
 

@@ -3375,6 +3375,15 @@ void parseArg(int argc, char *argv[], Params &params) {
                 params.HMM_search_stop = convert_int(argv[cnt]);
                 continue;
             }
+            if (strcmp(argv[cnt], "-hmm_param_phases") == 0) {
+                cnt++;
+                if (cnt >= argc)
+                    throw "Use -hmm_param_phases 1 or 2";
+                params.HMM_param_phases = convert_int(argv[cnt]);
+                if (params.HMM_param_phases != 1 && params.HMM_param_phases != 2)
+                    throw "Use -hmm_param_phases 1 or 2";
+                continue;
+            }
             if (strcmp(argv[cnt], "-hmm_no_avg_brlen") == 0) {
                 params.HMM_no_avg_brlen = true;
                 continue;
@@ -7329,6 +7338,7 @@ void Params::setDefault() {
     HMM_min_len = 1;
     HMM_tree_search = false;
     HMM_search_stop = 20;
+    HMM_param_phases = 2;
     treemix_optimize_methods = "mast"; // default is MAST
 
     fixed_branch_length = BRLEN_OPTIMIZE;
