@@ -5595,13 +5595,14 @@ void runHmmStepwise(Params &params) {
     // 3. add trees
     int best = 1;
     double best_bic = bic;
+    vector<bool> used(wa.size(), false); // a window is added at most once
     cout << "Stepwise search, 1 tree: lnL " << lnl << " df " << df << " BIC " << bic << endl;
     for (int m = 2; m <= max_tree; m++) {
         int w_best = -1;
         double g_best = -INFINITY;
         for (int w = 0; w < wa.size(); w++) {
             double g = wlnl[w] - (F[wb[w] - 1] - (wa[w] ? F[wa[w] - 1] : 0.0));
-            if (g > g_best && find(topo.begin(), topo.end(), wtopo[w]) == topo.end()) {
+            if (g > g_best && !used[w] && find(topo.begin(), topo.end(), wtopo[w]) == topo.end()) {
                 g_best = g;
                 w_best = w;
             }
@@ -5613,6 +5614,7 @@ void runHmmStepwise(Params &params) {
         }
         cout << "Stepwise search: add the tree of window " << w_best + 1 << " (sites " << wa[w_best] + 1
              << "-" << wb[w_best] << ", gain " << g_best << ")" << endl;
+        used[w_best] = true;
         trees.push_back(wtree[w_best]);
         string start_file = prefix + ".T" + convertIntToString(m) + ".start";
         ofstream out(start_file);
