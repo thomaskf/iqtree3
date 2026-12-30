@@ -5605,8 +5605,11 @@ void runHmmStepwise(Params &params) {
                 w_best = w;
             }
         }
-        if (w_best < 0)
+        if (w_best < 0) {
+            if (ntree)
+                outWarning("Only " + convertIntToString(m - 1) + " trees found: no window has a new topology");
             break;
+        }
         cout << "Stepwise search: add the tree of window " << w_best + 1 << " (sites " << wa[w_best] + 1
              << "-" << wb[w_best] << ", gain " << g_best << ")" << endl;
         trees.push_back(wtree[w_best]);
