@@ -5488,6 +5488,160 @@ void runPhyloAnalysis(Params &params, Checkpoint *checkpoint, IQTree *&tree, Ali
     checkpoint->dump(true);
 }
 
+// one run of the stepwise HMM search with its own output prefix
+static IQTree *runHmmStage(Params &params, string prefix, Alignment *aln, Checkpoint *&ckp) {
+    params.out_prefix = strdup(prefix.c_str());
+    params.ignore_identical_seqs = false;
+    ckp = new Checkpoint;
+    ckp->setFileName(prefix + ".ckp.gz");
+    IQTree *tree;
+    runPhyloAnalysis(params, ckp, tree, aln, aln != nullptr);
+    return tree;
+}
+
+// the trees in the .treefile of a run
+static StrVector readHmmTrees(string prefix) {
+    StrVector trees;
+    ifstream in(prefix + ".treefile");
+    string line;
+    while (getline(in, line))
+        if (line.find(';') != string::npos)
+            trees.push_back(line);
+    return trees;
+}
+
+static void deleteHmmStage(IQTree *tree, Checkpoint *ckp) {
+    delete tree->aln;
+    delete tree;
+    delete ckp;
+}
+
+// stepwise HMM-MAST tree search (-hmm_search without -te)
+void runHmmStepwise(Params &params) {
+    Params orig = params;
+    string prefix = params.out_prefix;
+    size_t p = params.model_name.find("+T"), q = p + 2;
+    while (q < params.model_name.length() && isdigit(params.model_name[q]))
+        q++;
+    int ntree = atoi(params.model_name.substr(p + 2, q - p - 2).c_str()); // 0: chosen by BIC
+    string single_model = params.model_name.substr(0, p) + params.model_name.substr(q);
+    int max_tree = ntree ? ntree : 10;
+    Checkpoint *ckp;
+
+    // 1. single ML tree
+    params.model_name = single_model;
+    params.optimize_params_use_hmm = false;
+    params.treemix_optimize_methods = "mast";
+    params.HMM_tree_search = false;
+    IQTree *tree = runHmmStage(params, prefix + ".T1", nullptr, ckp);
+    string fixed_model = tree->getModelNameParams(true);
+    int nsite = tree->aln->getNSite();
+    double lnl = tree->getCurScore(), aic, aicc, bic;
+    int df = tree->getModelFactory()->getNParameters(BRLEN_OPTIMIZE);
+    computeInformationScores(lnl, df, nsite, aic, aicc, bic);
+    StrVector trees = readHmmTrees(prefix + ".T1"), topo = {tree->getTopologyString(false)};
+    // F(s) under the single tree
+    DoubleVector F(nsite);
+    double *ptn_lh = new double[tree->aln->getNPattern()];
+    tree->computePatternLikelihood(ptn_lh);
+    for (int s = 0; s < nsite; s++)
+        F[s] = (s ? F[s - 1] : 0.0) + ptn_lh[tree->aln->getPatternID(s)];
+    delete[] ptn_lh;
+    deleteHmmStage(tree, ckp);
+    params = orig;
+
+    // 2. ML tree of each window of S informative sites
+    Alignment *aln = createAlignment(params.aln_file, params.sequence_type, params.intype, params.model_name);
+    int S = min(500, max(50, 15 * ((int)aln->getNSeq() - 3))), Lmax = max(500, params.HMM_min_len);
+    IntVector wa, wb;
+    DoubleVector wlnl;
+    StrVector wtree, wtopo;
+    for (int a = 0; a < nsite; ) {
+        int b = a, ninf = 0;
+        while (b < nsite && ninf < S && b - a < Lmax)
+            ninf += aln->at(aln->getPatternID(b++)).isInformative();
+        if (!wa.empty() && b == nsite && b - a < Lmax / 2)
+            break;
+        IntVector sites;
+        for (int s = a; s < b; s++)
+            sites.push_back(s);
+        Alignment *sub = aln->extractSites(sites);
+        sub->model_name = fixed_model;
+        params.model_name = fixed_model;
+        params.optimize_params_use_hmm = false;
+        params.treemix_optimize_methods = "mast";
+        params.HMM_tree_search = false;
+        string win_prefix = prefix + ".win" + convertIntToString(wa.size() + 1);
+        tree = runHmmStage(params, win_prefix, sub, ckp);
+        wa.push_back(a);
+        wb.push_back(b);
+        wlnl.push_back(tree->getCurScore());
+        wtree.push_back(readHmmTrees(win_prefix)[0]);
+        wtopo.push_back(tree->getTopologyString(false));
+        deleteHmmStage(tree, ckp);
+        params = orig;
+        if (b == nsite)
+            break;
+        a += max(1, (b - a) / 2);
+    }
+    delete aln;
+    cout << "Stepwise search: " << wa.size() << " windows of " << S << " informative sites" << endl;
+
+    // 3. add trees
+    int best = 1;
+    double best_bic = bic;
+    cout << "Stepwise search, 1 tree: lnL " << lnl << " df " << df << " BIC " << bic << endl;
+    for (int m = 2; m <= max_tree; m++) {
+        int w_best = -1;
+        double g_best = -INFINITY;
+        for (int w = 0; w < wa.size(); w++) {
+            double g = wlnl[w] - (F[wb[w] - 1] - (wa[w] ? F[wa[w] - 1] : 0.0));
+            if (g > g_best && find(topo.begin(), topo.end(), wtopo[w]) == topo.end()) {
+                g_best = g;
+                w_best = w;
+            }
+        }
+        if (w_best < 0)
+            break;
+        cout << "Stepwise search: add the tree of window " << w_best + 1 << " (sites " << wa[w_best] + 1
+             << "-" << wb[w_best] << ", gain " << g_best << ")" << endl;
+        trees.push_back(wtree[w_best]);
+        string start_file = prefix + ".T" + convertIntToString(m) + ".start";
+        ofstream out(start_file);
+        for (string &t : trees)
+            out << t << endl;
+        out.close();
+        params.user_file = strdup(start_file.c_str());
+        params.model_name = single_model + "+T";
+        string hmm_prefix = prefix + ".T" + convertIntToString(m);
+        IQTreeMixHmm *hmm = (IQTreeMixHmm*) runHmmStage(params, hmm_prefix, nullptr, ckp);
+        params = orig;
+        lnl = hmm->backLogLike;
+        df = hmm->getNParameters(0);
+        computeInformationScores(lnl, df, nsite, aic, aicc, bic);
+        cout << "Stepwise search, " << m << " trees: lnL " << lnl << " df " << df << " BIC " << bic << endl;
+        trees = readHmmTrees(hmm_prefix);
+        topo.clear();
+        for (size_t j = 0; j < hmm->size(); j++)
+            topo.push_back(hmm->at(j)->getTopologyString(false));
+        hmm->computeLogLikelihoodSiteTree();
+        hmm->computeSiteF(F);
+        deleteHmmStage(hmm, ckp);
+        if (ntree || bic < best_bic) {
+            best = m;
+            best_bic = bic;
+        } else {
+            break;
+        }
+    }
+
+    // 4. the best run gives the output files
+    string best_prefix = prefix + ".T" + convertIntToString(best);
+    copyFile((best_prefix + ".iqtree").c_str(), (prefix + ".iqtree").c_str());
+    copyFile((best_prefix + ".treefile").c_str(), (prefix + ".treefile").c_str());
+    cout << "Stepwise search done: " << best << " tree(s), results copied from " << best_prefix << ".*" << endl;
+}
+
 void runPhyloAnalysis(Params &params, Checkpoint *checkpoint) {
     bool runCMapleAlg = false;
     // if users want to compute SPRTA, enforce using CMAPLE
@@ -5502,6 +5656,11 @@ void runPhyloAnalysis(Params &params, Checkpoint *checkpoint) {
     // check and run CMaple algorithm (if users want to do so)
     if (params.inference_alg != ALG_IQ_TREE)
         runCMapleAlg = runCMaple(params);
+
+    if (!runCMapleAlg && params.HMM_tree_search && !params.user_file) {
+        runHmmStepwise(params);
+        return;
+    }
 
     // run IQ-TREE algorithm, by default
     if (!runCMapleAlg)

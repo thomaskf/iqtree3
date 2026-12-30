@@ -160,6 +160,9 @@ public:
     // print the HMM log-likelihood of each site: c = F(s) - F(s-1), F(s) = log P(sites 1..s)
     void printSiteLhHmm(ostream& out);
 
+    // F(s) of every site (s from 0)
+    void computeSiteF(DoubleVector& Fs);
+
     // compute the marginal probabilities for transitions between every pair of sites
     void computeMarginalTransitProb();
 

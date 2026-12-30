@@ -505,12 +505,22 @@ double PhyloHmm::computeFwdLikeArray() {
 static inline double logAdd(double a, double b);
 
 void PhyloHmm::printSiteLhHmm(ostream& out) {
+    DoubleVector Fs;
+    computeSiteF(Fs);
+    double pre_F = 0.0;
+    out << "Site\tc\tF" << endl;
+    for (int i = 0; i < nsite; i++) {
+        out << i + 1 << "\t" << setprecision(10) << Fs[i] - pre_F << "\t" << Fs[i] << endl;
+        pre_F = Fs[i];
+    }
+}
+
+void PhyloHmm::computeSiteF(DoubleVector& Fs) {
     if (minlen > 1)
         computeMinLen(0);
     else
         computeFwdLikeArray();
-    double pre_F = 0.0;
-    out << "Site\tc\tF" << endl;
+    Fs.resize(nsite);
     for (int i = 0; i < nsite; i++) {
         double F;
         if (minlen > 1) {
@@ -526,8 +536,7 @@ void PhyloHmm::printSiteLhHmm(ostream& out) {
             // site_like_cat is stored in reverse site order
             F = logDotProd(fwd_array + i * ncat, site_like_cat + (nsite - 1 - i) * ncat, ncat);
         }
-        out << i + 1 << "\t" << setprecision(10) << F - pre_F << "\t" << F << endl;
-        pre_F = F;
+        Fs[i] = F;
     }
 }
 
