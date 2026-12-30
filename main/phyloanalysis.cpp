@@ -5575,6 +5575,7 @@ void runHmmStepwise(Params &params) {
         params.HMM_tree_search = false;
         params.min_iterations = -1;
         params.stop_condition = SC_UNSUCCESS_ITERATION;
+        params.remove_empty_seq = false; // a sequence may be all gaps in a window
         string win_prefix = prefix + ".win" + convertIntToString(wa.size() + 1);
         tree = runHmmStage(params, win_prefix, sub, ckp);
         wa.push_back(a);
