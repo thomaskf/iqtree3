@@ -5533,6 +5533,8 @@ void runHmmStepwise(Params &params) {
     params.optimize_params_use_hmm = false;
     params.treemix_optimize_methods = "mast";
     params.HMM_tree_search = false;
+    params.min_iterations = -1; // usual tree search
+    params.stop_condition = SC_UNSUCCESS_ITERATION;
     IQTree *tree = runHmmStage(params, prefix + ".T1", nullptr, ckp);
     string fixed_model = tree->getModelNameParams(true);
     int nsite = tree->aln->getNSite();
@@ -5571,6 +5573,8 @@ void runHmmStepwise(Params &params) {
         params.optimize_params_use_hmm = false;
         params.treemix_optimize_methods = "mast";
         params.HMM_tree_search = false;
+        params.min_iterations = -1;
+        params.stop_condition = SC_UNSUCCESS_ITERATION;
         string win_prefix = prefix + ".win" + convertIntToString(wa.size() + 1);
         tree = runHmmStage(params, win_prefix, sub, ckp);
         wa.push_back(a);
